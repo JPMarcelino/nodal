@@ -1,11 +1,28 @@
 import { useEffect, useRef, useState } from 'react';
-import { Bot, ChevronDown, ChevronUp, Copy, Crosshair, Eye, Lock, Radio, Undo2, X } from 'lucide-react';
+import {
+  Bot,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Crosshair,
+  Eye,
+  GripVertical,
+  Lock,
+  Plug,
+  Power,
+  Radio,
+  RefreshCw,
+  Square,
+  Trash2,
+  Undo2,
+  X,
+} from 'lucide-react';
 import { docPages, resolvePage } from '../model/pages';
 import { goToItems, select, setPage, sharedDoc, toast, useStore } from '../store/store';
 import { revealItems } from '../store/actions';
 import { answerQuestion } from './api';
-import { releaseAgent, setAgentLink, takeOverAgentLink } from './link';
-import { DEFAULT_AGENT_URL, setAgent, useAgent, type AgentLogEntry, type GuardMode } from './state';
+import { pauseAgentLink, reconnectAgentLink, releaseAgent, setAgentLink, stopAgentBridge, takeOverAgentLink } from './link';
+import { clearAgentLog, DEFAULT_AGENT_URL, setAgent, useAgent, type AgentLogEntry, type GuardMode } from './state';
 import { jumpToAgent, runCall } from './run';
 import { agentSetupPrompt, bridgeFileUrl, setupSteps } from './setup';
 import './agent.css';
@@ -28,19 +45,22 @@ function showEntry(e: AgentLogEntry) {
 }
 
 /**
- * The AI agent panel: whether an agent is linked, what it is doing (goal,
- * progress, live active call, its messages and every call as it happens), a
- * reply box for its questions, and the user's controls: follow its work, guard
- * it from your own edits, mark it done, undo its last step, or cut the link.
+ * The AI agent panel: draggable floating HUD showing link/bridge status,
+ * quick reconnect/stop controls, live goal & active call, reply box for
+ * questions, filterable activity log, and guard/follow/undo controls.
  */
 export function AgentPanel() {
   const a = useAgent();
   const userPage = useStore((s) => s.page);
   const doc = useStore((s) => s.doc);
+  const panelRef = useRef<HTMLDivElement>(null);
   const logRef = useRef<HTMLDivElement>(null);
   const [reply, setReply] = useState('');
   const [url, setUrl] = useState(a.url);
   const [editsOnly, setEditsOnly] = useState(false);
+  const [showBridge, setShowBridge] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const dragRef = useRef<{ id: number; startX: number; startY: number; origX: number; origY: number } | null>(null);
 
   useEffect(() => {
     setUrl(a.url);
@@ -53,22 +73,42 @@ export function AgentPanel() {
     if (el) el.scrollTop = el.scrollHeight;
   }, [visibleLog.length, a.collapsed]);
 
+  // Keep a custom dragged position clamped inside the stage on window resize
+  useEffect(() => {
+    if (!a.panelPos) return;
+    const clamp = () => {
+      const panel = panelRef.current;
+      const stage = panel?.parentElement;
+      if (!panel || !stage || !a.panelPos) return;
+      const maxX = Math.max(8, stage.clientWidth - panel.offsetWidth - 8);
+      const maxY = Math.max(8, stage.clientHeight - panel.offsetHeight - 8);
+      const x = Math.min(maxX, Math.max(8, a.panelPos.x));
+      const y = Math.min(maxY, Math.max(8, a.panelPos.y));
+      if (x !== a.panelPos.x || y !== a.panelPos.y) setAgent({ panelPos: { x, y } });
+    };
+    window.addEventListener('resize', clamp);
+    return () => window.removeEventListener('resize', clamp);
+  }, [a.panelPos]);
+
   if (!a.enabled && a.status === 'idle') return null;
 
   const working = a.status === 'working';
-  const state = !a.connected
-    ? a.standby
-      ? 'standby'
-      : a.enabled
-        ? 'waiting'
-        : 'off'
-    : working
-      ? 'working'
-      : a.status === 'done'
-        ? 'done'
-        : 'idle';
+  const state = a.paused
+    ? 'paused'
+    : !a.connected
+      ? a.standby
+        ? 'standby'
+        : a.enabled
+          ? 'waiting'
+          : 'off'
+      : working
+        ? 'working'
+        : a.status === 'done'
+          ? 'done'
+          : 'idle';
   const stateLabel = {
     off: 'Link off',
+    paused: 'Stopped',
     standby: 'In standby',
     waiting: 'Waiting for bridge',
     idle: a.clients ? 'Agent connected' : 'Bridge ready',
@@ -85,16 +125,70 @@ export function AgentPanel() {
     answerQuestion(text);
     setReply('');
   };
-  // conflicts with the user's later edits are explained in the log
   const undoStep = () => void runCall('history.undo');
+
+  const onHeadDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || (e.target as HTMLElement).closest('button, input')) return;
+    const panel = panelRef.current;
+    const stage = panel?.parentElement;
+    if (!panel || !stage) return;
+    const pr = panel.getBoundingClientRect();
+    const sr = stage.getBoundingClientRect();
+    dragRef.current = {
+      id: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: pr.left - sr.left,
+      origY: pr.top - sr.top,
+    };
+    setDragging(true);
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const onHeadMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = dragRef.current;
+    if (!d || d.id !== e.pointerId) return;
+    const panel = panelRef.current;
+    const stage = panel?.parentElement;
+    if (!panel || !stage) return;
+    const maxX = Math.max(8, stage.clientWidth - panel.offsetWidth - 8);
+    const maxY = Math.max(8, stage.clientHeight - panel.offsetHeight - 8);
+    const x = Math.round(Math.min(maxX, Math.max(8, d.origX + (e.clientX - d.startX))));
+    const y = Math.round(Math.min(maxY, Math.max(8, d.origY + (e.clientY - d.startY))));
+    setAgent({ panelPos: { x, y } });
+  };
+
+  const onHeadUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (dragRef.current?.id === e.pointerId) {
+      dragRef.current = null;
+      setDragging(false);
+    }
+  };
+
+  const posStyle: React.CSSProperties = a.panelPos
+    ? { left: a.panelPos.x, top: a.panelPos.y, right: 'auto', '--agent': a.color } as React.CSSProperties
+    : ({ '--agent': a.color } as React.CSSProperties);
 
   return (
     <div
-      className={`agent-panel${a.collapsed ? ' collapsed' : ''}${a.activeCall ? ' is-busy' : ''}`}
-      style={{ '--agent': a.color } as React.CSSProperties}
+      ref={panelRef}
+      className={`agent-panel${a.collapsed ? ' collapsed' : ''}${a.activeCall ? ' is-busy' : ''}${dragging ? ' is-dragging' : ''}`}
+      style={posStyle}
       data-state={state}
     >
-      <div className="agent-head">
+      <div
+        className="agent-head"
+        title="Drag to move panel · double-click to reset position"
+        onPointerDown={onHeadDown}
+        onPointerMove={onHeadMove}
+        onPointerUp={onHeadUp}
+        onPointerCancel={onHeadUp}
+        onDoubleClick={(e) => {
+          if ((e.target as HTMLElement).closest('button')) return;
+          setAgent({ panelPos: null });
+        }}
+      >
+        <GripVertical size={12} className="agent-grip" />
         <span className="agent-dot" />
         <Bot size={15} />
         <span className="agent-name" title={a.goal || undefined}>
@@ -103,13 +197,42 @@ export function AgentPanel() {
         <span className="agent-state" title={stateLabel}>
           {stateLabel}
         </span>
+        <button
+          className="agent-icon"
+          title="Reconnect to the agent bridge now"
+          aria-label="Reconnect to agent bridge"
+          onClick={() => {
+            reconnectAgentLink();
+            toast('Reconnecting to agent bridge…', 'info');
+          }}
+        >
+          <RefreshCw size={13} />
+        </button>
+        <button
+          className={a.paused ? 'agent-icon on' : 'agent-icon'}
+          title={a.paused ? 'Start agent link' : 'Stop agent link (keep panel open)'}
+          aria-label={a.paused ? 'Start agent link' : 'Stop agent link'}
+          onClick={() => (a.paused ? reconnectAgentLink() : pauseAgentLink())}
+        >
+          <Power size={13} />
+        </button>
+        {a.connected && (
+          <button
+            className={showBridge ? 'agent-icon on' : 'agent-icon'}
+            title="Bridge settings (URL, stop bridge process, setup prompt)"
+            aria-label="Bridge settings"
+            onClick={() => setShowBridge((v) => !v)}
+          >
+            <Plug size={13} />
+          </button>
+        )}
         <button className="agent-icon" title={a.collapsed ? 'Expand' : 'Collapse'} aria-label={a.collapsed ? 'Expand agent panel' : 'Collapse agent panel'} onClick={() => setAgent({ collapsed: !a.collapsed })}>
           {a.collapsed ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
         </button>
         <button
           className="agent-icon"
-          title="Turn the agent link off"
-          aria-label="Turn the agent link off"
+          title="Close panel and turn the agent link off"
+          aria-label="Close agent panel"
           onClick={() => {
             releaseAgent();
             setAgentLink(false);
@@ -129,7 +252,68 @@ export function AgentPanel() {
       )}
       {!a.collapsed && (
         <div className="agent-body">
-          {!a.connected && a.standby && (
+          {a.connected && showBridge && (
+            <div className="agent-bridge-box">
+              <label className="agent-url">
+                Bridge
+                <input
+                  value={url}
+                  onChange={(e) => setUrl(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && url !== a.url) setAgentLink(true, url || DEFAULT_AGENT_URL);
+                  }}
+                  onBlur={() => url !== a.url && setAgentLink(true, url || DEFAULT_AGENT_URL)}
+                  spellCheck={false}
+                />
+              </label>
+              <div className="agent-bridge-actions">
+                <button
+                  className="agent-btn"
+                  title="Drop and re-establish the WebSocket link"
+                  onClick={() => {
+                    reconnectAgentLink();
+                    toast('Reconnected to bridge', 'info');
+                  }}
+                >
+                  <RefreshCw size={12} /> Reconnect
+                </button>
+                <button
+                  className="agent-btn"
+                  title="Copy setup & connection prompt for your AI agent"
+                  onClick={() =>
+                    void navigator.clipboard
+                      .writeText(agentSetupPrompt())
+                      .then(() => toast('Copied setup prompt', 'success'))
+                      .catch(() => toast('Couldn’t copy to clipboard', 'error'))
+                  }
+                >
+                  <Copy size={12} /> Copy prompt
+                </button>
+                <button
+                  className="agent-btn danger"
+                  title="Shut down the local nodal-agent.mjs bridge process cleanly"
+                  onClick={() => {
+                    stopAgentBridge();
+                    setShowBridge(false);
+                    toast('Agent bridge stopped', 'info');
+                  }}
+                >
+                  <Square size={11} /> Stop bridge
+                </button>
+              </div>
+            </div>
+          )}
+          {a.paused && (
+            <div className="agent-standby">
+              <p>Agent link is stopped. Reconnect whenever you want an AI agent to work here again.</p>
+              <div className="agent-bridge-actions">
+                <button className="agent-btn primary" onClick={reconnectAgentLink}>
+                  <Power size={13} /> Connect
+                </button>
+              </div>
+            </div>
+          )}
+          {!a.paused && !a.connected && a.standby && (
             <div className="agent-standby">
               <p>Another Nodal window currently owns the agent link.</p>
               <button className="agent-btn primary" onClick={takeOverAgentLink}>
@@ -137,7 +321,7 @@ export function AgentPanel() {
               </button>
             </div>
           )}
-          {!a.connected && !a.standby && (
+          {!a.paused && !a.connected && !a.standby && (
             <div className="agent-setup">
               <p>Agents reach Nodal through a small bridge program on this computer (Node.js 18+).</p>
               <ol className="agent-steps">
@@ -226,12 +410,17 @@ export function AgentPanel() {
           {a.log.length > 0 && (
             <div className="agent-log-head">
               <span>Activity</span>
-              <div className="agent-seg compact">
-                <button className={!editsOnly ? 'on' : ''} onClick={() => setEditsOnly(false)}>
-                  All
-                </button>
-                <button className={editsOnly ? 'on' : ''} onClick={() => setEditsOnly(true)}>
-                  Edits
+              <div className="agent-log-tools">
+                <div className="agent-seg compact">
+                  <button className={!editsOnly ? 'on' : ''} onClick={() => setEditsOnly(false)}>
+                    All
+                  </button>
+                  <button className={editsOnly ? 'on' : ''} onClick={() => setEditsOnly(true)}>
+                    Edits
+                  </button>
+                </div>
+                <button className="agent-icon" title="Clear activity log" aria-label="Clear activity log" onClick={clearAgentLog}>
+                  <Trash2 size={12} />
                 </button>
               </div>
             </div>
@@ -271,7 +460,7 @@ export function AgentPanel() {
                 <Undo2 size={13} /> Undo step
               </button>
               {working && (
-                <button className="agent-btn primary" title="End the agent’s session now: the guard lifts" onClick={releaseAgent}>
+                <button className="agent-btn primary" title="Stop the agent’s session now and lift the guard" onClick={releaseAgent}>
                   Mark done
                 </button>
               )}

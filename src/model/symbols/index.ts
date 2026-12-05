@@ -43,11 +43,22 @@ export const PIN_DEF: SymbolDef = sym(PIN_SYMBOL, 'Pin', 'Symbol pins', {
   w: 20,
   h: 20,
   prefix: '',
-  draw: 'SC #f7768e\nW 1.5\nC 10 10 4\nL 10 4 10 16\nL 4 10 16 10',
+  // Cadence-style terminal: a crisp square pad with a centre dot marking where the wire lands
+  draw: 'SC #e05a6d\nW 1.6\nR 6 6 8 8\nCF 10 10 1.8',
   ports: 'p:10,10',
 });
 
-export const BUILTIN: Record<string, SymbolDef> = { ...Object.fromEntries(BUILTIN_SYMBOLS.map((s) => [s.id, s])), [PIN_SYMBOL]: PIN_DEF };
+const BUILTIN_BY_ID: Record<string, SymbolDef> = Object.fromEntries(BUILTIN_SYMBOLS.map((s) => [s.id, s]));
+
+export const BUILTIN: Record<string, SymbolDef> = {
+  ...BUILTIN_BY_ID,
+  // Legacy aliases after promoting the simplified source-arrow + bulk MOSFETs to the defaults
+  'nmos-c': BUILTIN_BY_ID['nmos'],
+  'pmos-c': BUILTIN_BY_ID['pmos'],
+  'nmos-depletion-c': BUILTIN_BY_ID['nmos-depletion'],
+  'pmos-depletion-c': BUILTIN_BY_ID['pmos-depletion'],
+  [PIN_SYMBOL]: PIN_DEF,
+};
 
 export const MISSING_SYMBOL: SymbolDef = sym('__missing', 'Missing symbol', 'Other', {
   w: 40,

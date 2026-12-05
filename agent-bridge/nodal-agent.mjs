@@ -315,6 +315,9 @@ class Bridge {
       this.appInfo = msg;
       if (msg.catalog && Array.isArray(msg.catalog.methods) && msg.catalog.methods.length) catalog = msg.catalog;
       this.emit({ kind: 'system', text: `Nodal ${msg.version} connected (${msg.doc?.name ?? 'untitled'})` });
+    } else if (msg.type === 'shutdown') {
+      log('Shutdown requested by Nodal');
+      this.shutdown();
     } else if (msg.type === 'result') {
       const p = this.pending.get(msg.id);
       if (!p) return;
@@ -380,8 +383,33 @@ class Bridge {
     });
   }
 
+  shutdown() {
+    this.failPending('bridge_stopped', 'Agent bridge was stopped');
+    this.emit({ kind: 'system', text: 'Agent bridge stopped' });
+    try {
+      this.app?.close();
+    } catch {
+      /* ignore */
+    }
+    for (const res of [...this.sse]) {
+      try {
+        res.end();
+      } catch {
+        /* ignore */
+      }
+      this.sse.delete(res);
+    }
+    if (this.server) {
+      this.server.close(() => process.exit(0));
+      setTimeout(() => process.exit(0), 250).unref();
+    } else {
+      process.exit(0);
+    }
+  }
+
   listen() {
     const server = createServer((req, res) => this.http(req, res));
+    this.server = server;
     server.on('upgrade', (req, socket) => this.upgrade(req, socket));
     setInterval(() => this.app?.ping(), 25000).unref();
     return new Promise((resolve, reject) => {
@@ -461,6 +489,11 @@ class Bridge {
         this.sse.delete(res);
         this.tellClients();
       });
+      return;
+    }
+    if (url.pathname === '/shutdown' && req.method === 'POST') {
+      json(200, { ok: true, stopped: true });
+      setTimeout(() => this.shutdown(), 30).unref();
       return;
     }
     if (url.pathname === '/rpc' && req.method === 'POST') {
@@ -795,6 +828,22 @@ async function main() {
     case 'events': {
       const b = await connectBridge();
       b.events((e) => process.stdout.write(`${JSON.stringify(e)}\n`));
+      return;
+    }
+    case 'stop': {
+      const token = readToken();
+      const base = `http://${HOST}:${PORT}`;
+      try {
+        const r = await fetch(`${base}/shutdown`, { method: 'POST', headers: { authorization: `Bearer ${token}` } });
+        if (r.ok) {
+          log(`stopped bridge on ${base}`);
+          return;
+        }
+        log(`bridge on ${base} returned ${r.status}`);
+        process.exit(1);
+      } catch {
+        log(`no bridge running on ${base}`);
+      }
       return;
     }
     case 'token':

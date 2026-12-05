@@ -36,8 +36,8 @@ function send(msg: unknown) {
 
 function connect() {
   clearTimeout(retry);
-  const { url, enabled } = A();
-  if (!enabled || ws) return;
+  const { url, enabled, paused } = A();
+  if (!enabled || paused || ws) return;
   if (!isLoopbackAgentUrl(url)) {
     setAgent({ linkError: `Refused ${url}: the agent bridge must run on this computer (ws://127.0.0.1)` });
     return;
@@ -117,7 +117,8 @@ function connect() {
 
 function schedule() {
   clearTimeout(retry);
-  if (!A().enabled) return;
+  const { enabled, paused } = A();
+  if (!enabled || paused || standingBy) return;
   retry = setTimeout(connect, backoff);
   backoff = Math.min(10000, backoff * 1.6);
 }
@@ -134,7 +135,7 @@ function disconnect() {
 export function setAgentLink(on: boolean, url?: string) {
   standingBy = false;
   if (url) setAgent({ url });
-  setAgent({ enabled: on, standby: false, linkError: null });
+  setAgent({ enabled: on, standby: false, paused: false, linkError: null });
   disconnect();
   if (on) {
     backoff = 1000;
@@ -142,15 +143,39 @@ export function setAgentLink(on: boolean, url?: string) {
   }
 }
 
+/** Immediately drops and re-establishes the bridge connection (resets backoff & standby). */
+export function reconnectAgentLink() {
+  standingBy = false;
+  setAgent({ enabled: true, standby: false, paused: false, linkError: null });
+  disconnect();
+  backoff = 1000;
+  connect();
+}
+
+/** Stops/disconnects the bridge link while keeping the panel open so the user can reconnect anytime. */
+export function pauseAgentLink() {
+  standingBy = false;
+  releaseAgent();
+  setAgent({ paused: true, standby: false, linkError: null, clients: 0 });
+  disconnect();
+  logAgent({ kind: 'user', text: 'Stopped the agent link' });
+}
+
+/** Asks the local bridge process to shut down cleanly and pauses the link. */
+export function stopAgentBridge() {
+  standingBy = false;
+  releaseAgent();
+  if (ws?.readyState === WebSocket.OPEN) {
+    send({ type: 'shutdown' });
+  }
+  setAgent({ paused: true, standby: false, linkError: null, clients: 0 });
+  disconnect();
+  logAgent({ kind: 'user', text: 'Stopped the local agent bridge process' });
+}
+
 /** Reclaims the bridge link from standby (e.g. when another Nodal window took it). */
 export function takeOverAgentLink() {
-  standingBy = false;
-  setAgent({ standby: false, linkError: null });
-  disconnect();
-  if (A().enabled) {
-    backoff = 1000;
-    connect();
-  }
+  reconnectAgentLink();
 }
 
 /** The user ends the agent's session from the panel: the guard lifts. */

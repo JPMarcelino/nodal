@@ -64,58 +64,58 @@ export const semiconductors = [
   sym('phototransistor', 'Phototransistor', C, { w: 60, h: 60, prefix: 'Q', value: 'PT333', keywords: 'light sensor optical', draw: `${BJT}; GF 36 45.6 29.3 45.1 32.4 39.9; L 0 14 9 23; GF 11 25 5 23.5 9.5 19; L 0 26 9 35; GF 11 37 5 35.5 9.5 31`, ports: 'C:40,0 E:40,60' }),
   ...types(
     sym('nmos', 'N-channel MOSFET', C, {
-      w: 60, h: 60, prefix: 'Q', value: '2N7002', fields: 'Vds=60V, Id=300mA, Package=SOT-23', keywords: 'mosfet fet enhancement standard',
-      draw: NMOS_A, ports: 'G:0,40 D:40,0 S:40,60',
+      w: 60, h: 60, prefix: 'Q', value: '2N7002', fields: 'Vds=60V, Id=300mA, Package=SOT-23', keywords: 'mosfet fet enhancement simplified bulk body substrate source arrow',
+      draw: NMOS_C, ports: 'G:0,30 D:40,0 S:40,60 B:60,30',
     }),
     sym('nmos-b', 'N-channel MOSFET', C, {
-      w: 60, h: 60, prefix: 'Q', value: '2N7002', variantOf: 'nmos', variantName: 'Type B · source arrow', keywords: 'mosfet fet enhancement source arrow',
+      w: 60, h: 60, prefix: 'Q', value: '2N7002', variantOf: 'nmos', variantName: 'Type B · source arrow, 3-pin', keywords: 'mosfet fet enhancement source arrow',
       draw: NMOS_B, ports: 'G:0,30 D:40,0 S:40,60',
     }),
-    sym('nmos-c', 'N-channel MOSFET', C, {
-      w: 60, h: 60, prefix: 'Q', value: '2N7002', variantOf: 'nmos', variantName: 'Type C · simplified, bulk pin', keywords: 'mosfet fet enhancement simplified bulk body substrate',
-      draw: NMOS_C, ports: 'G:0,30 D:40,0 S:40,60 B:60,30',
+    sym('nmos-classic', 'N-channel MOSFET', C, {
+      w: 60, h: 60, prefix: 'Q', value: '2N7002', variantOf: 'nmos', variantName: 'Type C · classic, substrate arrow', keywords: 'mosfet fet enhancement standard classic',
+      draw: NMOS_A, ports: 'G:0,40 D:40,0 S:40,60',
     }),
   ),
   ...types(
     sym('pmos', 'P-channel MOSFET', C, {
-      w: 60, h: 60, prefix: 'Q', value: 'AO3401', fields: 'Vds=-30V, Id=-4A, Package=SOT-23', keywords: 'mosfet fet enhancement standard',
-      draw: PMOS_A, ports: 'G:0,20 S:40,0 D:40,60',
+      w: 60, h: 60, prefix: 'Q', value: 'AO3401', fields: 'Vds=-30V, Id=-4A, Package=SOT-23', keywords: 'mosfet fet enhancement simplified bulk body substrate source arrow',
+      draw: PMOS_C, ports: 'G:0,30 S:40,0 D:40,60 B:60,30',
     }),
     sym('pmos-b', 'P-channel MOSFET', C, {
-      w: 60, h: 60, prefix: 'Q', value: 'AO3401', variantOf: 'pmos', variantName: 'Type B · source arrow', keywords: 'mosfet fet enhancement source arrow',
+      w: 60, h: 60, prefix: 'Q', value: 'AO3401', variantOf: 'pmos', variantName: 'Type B · source arrow, 3-pin', keywords: 'mosfet fet enhancement source arrow',
       draw: PMOS_B, ports: 'G:0,30 S:40,0 D:40,60',
     }),
-    sym('pmos-c', 'P-channel MOSFET', C, {
-      w: 60, h: 60, prefix: 'Q', value: 'AO3401', variantOf: 'pmos', variantName: 'Type C · simplified, bulk pin', keywords: 'mosfet fet enhancement simplified bulk body substrate',
-      draw: PMOS_C, ports: 'G:0,30 S:40,0 D:40,60 B:60,30',
+    sym('pmos-classic', 'P-channel MOSFET', C, {
+      w: 60, h: 60, prefix: 'Q', value: 'AO3401', variantOf: 'pmos', variantName: 'Type C · classic, substrate arrow', keywords: 'mosfet fet enhancement standard classic',
+      draw: PMOS_A, ports: 'G:0,20 S:40,0 D:40,60',
     }),
   ),
   ...types(
     sym('nmos-depletion', 'N-MOSFET (depletion)', C, {
-      w: 60, h: 60, prefix: 'Q', value: 'BSS139', keywords: 'mosfet depletion standard',
-      draw: NMOS_DEP_A, ports: 'G:0,40 D:40,0 S:40,60',
+      w: 60, h: 60, prefix: 'Q', value: 'BSS139', keywords: 'mosfet depletion simplified bulk body substrate source arrow',
+      draw: NMOS_DEP_C, ports: 'G:0,30 D:40,0 S:40,60 B:60,30',
     }),
     sym('nmos-depletion-b', 'N-MOSFET (depletion)', C, {
-      w: 60, h: 60, prefix: 'Q', value: 'BSS139', variantOf: 'nmos-depletion', variantName: 'Type B · source arrow', keywords: 'mosfet depletion source arrow',
+      w: 60, h: 60, prefix: 'Q', value: 'BSS139', variantOf: 'nmos-depletion', variantName: 'Type B · source arrow, 3-pin', keywords: 'mosfet depletion source arrow',
       draw: NMOS_DEP_B, ports: 'G:0,30 D:40,0 S:40,60',
     }),
-    sym('nmos-depletion-c', 'N-MOSFET (depletion)', C, {
-      w: 60, h: 60, prefix: 'Q', value: 'BSS139', variantOf: 'nmos-depletion', variantName: 'Type C · simplified, bulk pin', keywords: 'mosfet depletion simplified bulk body substrate',
-      draw: NMOS_DEP_C, ports: 'G:0,30 D:40,0 S:40,60 B:60,30',
+    sym('nmos-depletion-classic', 'N-MOSFET (depletion)', C, {
+      w: 60, h: 60, prefix: 'Q', value: 'BSS139', variantOf: 'nmos-depletion', variantName: 'Type C · classic, substrate arrow', keywords: 'mosfet depletion standard classic',
+      draw: NMOS_DEP_A, ports: 'G:0,40 D:40,0 S:40,60',
     }),
   ),
   ...types(
     sym('pmos-depletion', 'P-MOSFET (depletion)', C, {
-      w: 60, h: 60, prefix: 'Q', value: 'BSS84', keywords: 'mosfet depletion standard',
-      draw: PMOS_DEP_A, ports: 'G:0,20 S:40,0 D:40,60',
+      w: 60, h: 60, prefix: 'Q', value: 'BSS84', keywords: 'mosfet depletion simplified bulk body substrate source arrow',
+      draw: PMOS_DEP_C, ports: 'G:0,30 S:40,0 D:40,60 B:60,30',
     }),
     sym('pmos-depletion-b', 'P-MOSFET (depletion)', C, {
-      w: 60, h: 60, prefix: 'Q', value: 'BSS84', variantOf: 'pmos-depletion', variantName: 'Type B · source arrow', keywords: 'mosfet depletion source arrow',
+      w: 60, h: 60, prefix: 'Q', value: 'BSS84', variantOf: 'pmos-depletion', variantName: 'Type B · source arrow, 3-pin', keywords: 'mosfet depletion source arrow',
       draw: PMOS_DEP_B, ports: 'G:0,30 S:40,0 D:40,60',
     }),
-    sym('pmos-depletion-c', 'P-MOSFET (depletion)', C, {
-      w: 60, h: 60, prefix: 'Q', value: 'BSS84', variantOf: 'pmos-depletion', variantName: 'Type C · simplified, bulk pin', keywords: 'mosfet depletion simplified bulk body substrate',
-      draw: PMOS_DEP_C, ports: 'G:0,30 S:40,0 D:40,60 B:60,30',
+    sym('pmos-depletion-classic', 'P-MOSFET (depletion)', C, {
+      w: 60, h: 60, prefix: 'Q', value: 'BSS84', variantOf: 'pmos-depletion', variantName: 'Type C · classic, substrate arrow', keywords: 'mosfet depletion standard classic',
+      draw: PMOS_DEP_A, ports: 'G:0,20 S:40,0 D:40,60',
     }),
   ),
   sym('njfet', 'N-channel JFET', C, { w: 60, h: 60, prefix: 'Q', value: 'J310', keywords: 'jfet fet', draw: 'L 0 30 20 30; GF 20 30 13 26.5 13 33.5; W 3; L 20 14 20 46; W 2; L 20 18 40 18 40 0; L 20 42 40 42 40 60', ports: 'G:0,30 D:40,0 S:40,60' }),

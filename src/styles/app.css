@@ -8993,27 +8993,57 @@ button.crumb:hover {
 }
 
 
+/* canvas guides on the symbol page (Cadence-style: origin crosshair, outline brackets, ghost labels) */
 .symbol-outline-box {
-  fill: color-mix(in srgb, #f7768e 4%, transparent);
-  stroke: color-mix(in srgb, #f7768e 70%, transparent);
+  fill: color-mix(in srgb, #e05a6d 3%, transparent);
+  stroke: color-mix(in srgb, #e05a6d 55%, transparent);
 }
-.symbol-outline-label {
-  fill: #f7768e;
+.symbol-outline-corners {
+  fill: none;
+  stroke: #e05a6d;
+  stroke-linecap: square;
+}
+.symbol-outline-pill rect {
+  fill: color-mix(in srgb, var(--panel) 92%, transparent);
+  stroke: color-mix(in srgb, #e05a6d 45%, var(--border));
+}
+.symbol-outline-pill text {
+  fill: #e05a6d;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-variant-numeric: tabular-nums;
+}
+.symbol-ghost-label {
+  fill: var(--sym);
+  opacity: 0.32;
   font-family: var(--font-sans, inherit);
+  font-style: italic;
+}
+.symbol-origin line {
+  stroke: var(--text-faint);
+  opacity: 0.7;
+}
+.symbol-origin circle {
+  fill: none;
+  stroke: var(--text-faint);
+  opacity: 0.8;
+}
+.symbol-origin text {
+  fill: var(--text-faint);
+  font-family: var(--font-mono, ui-monospace, monospace);
   opacity: 0.85;
 }
 .symbol-pin-guide line {
-  stroke: #f7768e;
+  stroke: #e05a6d;
   stroke-linecap: round;
-  opacity: 0.75;
+  opacity: 0.8;
 }
-.symbol-pin-guide circle {
-  fill: #f7768e;
-  opacity: 0.75;
+.symbol-pin-guide polygon {
+  fill: #e05a6d;
+  opacity: 0.85;
 }
 .symbol-pin-guide .symbol-pin-dup {
-  fill: none;
-  stroke: var(--danger, #f7768e);
+  fill: color-mix(in srgb, var(--danger, #e5786d) 14%, transparent);
+  stroke: var(--danger, #e5786d);
   opacity: 1;
 }
 
@@ -9055,4 +9085,477 @@ button.crumb:hover {
 .pin-side {
   width: 44px;
   text-align: right;
+}
+
+/* ------------------------------------------------------------------ */
+/* Symbol editor: bar extras, quick start, schematic previews,         */
+/* pin quick-add and the live symbol generator                         */
+/* ------------------------------------------------------------------ */
+
+.symbol-bar-ident {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.symbol-bar-prefix {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.symbol-bar-prefix span {
+  padding: 0 6px 0 9px;
+  font-size: 0.72em;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-faint);
+}
+.symbol-bar-prefix .input {
+  width: 40px;
+  height: 24px;
+  padding: 0 8px 0 4px;
+  border: none;
+  background: transparent;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-weight: 600;
+  color: var(--text);
+}
+.symbol-bar-prefix:focus-within {
+  border-color: var(--accent);
+}
+.symbol-bar .sb-pin-btn {
+  border-color: color-mix(in srgb, #e05a6d 40%, var(--border));
+}
+.symbol-bar .sb-kbd {
+  margin-left: 2px;
+  padding: 0 5px;
+  font-size: 0.7em;
+  line-height: 1.5;
+}
+.symbol-bar .sb-gen {
+  display: inline-flex;
+  gap: 4px;
+}
+.symbol-bar.tiny .sb-kbd,
+.symbol-bar.compact .sb-kbd {
+  display: none;
+}
+.symbol-bar.tiny .symbol-bar-prefix span {
+  display: none;
+}
+.symbol-bar.tiny .symbol-bar-prefix .input {
+  width: 32px;
+  padding: 0 6px;
+}
+
+/* empty page: a floating start card in the upper middle of the stage */
+.se-quickstart {
+  position: absolute;
+  z-index: 4;
+  top: calc(var(--symbar, 62px) + clamp(24px, 9vh, 110px));
+  left: calc(var(--inset-l, 0px) + (100% - var(--inset-l, 0px) - var(--inset-r, 0px)) / 2);
+  transform: translateX(-50%);
+  width: min(460px, calc(100% - var(--inset-l, 0px) - var(--inset-r, 0px) - 32px));
+  padding: 14px 14px 12px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--panel) 96%, transparent);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(10px);
+  animation: se-qs-in 0.18s ease-out;
+}
+@keyframes se-qs-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 6px);
+  }
+}
+.se-qs-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0 2px 10px;
+}
+.se-qs-head strong {
+  font-size: 0.98em;
+  color: var(--text);
+}
+.se-qs-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.se-qs-tile {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 10px;
+  text-align: left;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  color: var(--text-dim);
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s, transform 0.12s;
+}
+.se-qs-tile:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+.se-qs-tile:active {
+  transform: translateY(1px);
+}
+.se-qs-tile:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.se-qs-tile.primary {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  background: color-mix(in srgb, var(--accent) 9%, var(--panel-2));
+}
+.se-qs-tile > svg {
+  flex-shrink: 0;
+  color: var(--accent);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+}
+.se-qs-tile span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.se-qs-tile b {
+  font-size: 0.9em;
+  font-weight: 600;
+  color: var(--text);
+}
+.se-qs-tile small {
+  font-size: 0.76em;
+  color: var(--text-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.se-qs-hint {
+  margin: 10px 2px 0;
+  font-size: 0.78em;
+  color: var(--text-faint);
+  text-align: center;
+  line-height: 1.5;
+}
+.se-qs-hint kbd {
+  font-size: 0.9em;
+  padding: 0 5px;
+}
+@media (max-width: 520px) {
+  .se-qs-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* a symbol on a schematic grid (right panel, generator) */
+.se-schem {
+  position: relative;
+  width: 100%;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background-color: var(--canvas);
+  background-image: radial-gradient(circle, color-mix(in srgb, var(--text-faint) 38%, transparent) 1px, transparent 1.2px);
+  background-size: 14px 14px;
+  background-position: center;
+  overflow: hidden;
+}
+.se-schem-svg {
+  display: block;
+  width: 100%;
+  height: calc(100% - 4px);
+  color: var(--sym);
+  padding: 10px 10px 26px;
+  box-sizing: border-box;
+}
+.se-schem-pin {
+  fill: none;
+  stroke: #e05a6d;
+  stroke-width: 1.2;
+}
+.se-schem-ghost {
+  fill: var(--sym);
+  opacity: 0.38;
+  font-style: italic;
+  font-family: var(--font-sans, inherit);
+}
+.se-schem-badge {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 0.72em;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-dim);
+  background: color-mix(in srgb, var(--panel) 90%, transparent);
+  border: 1px solid var(--border);
+  white-space: nowrap;
+}
+.symbol-props .se-preview {
+  height: auto;
+  min-height: 120px;
+  margin: 10px 12px 8px;
+  padding: 0;
+  background: transparent;
+  border: none;
+}
+.symbol-props .se-preview-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 120px;
+  border-radius: 10px;
+  border: 1px dashed var(--border-strong);
+  background: var(--canvas);
+}
+
+/* pins panel: name + side + "+" */
+.pin-quick {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+}
+.pin-quick-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.pin-quick-name {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+}
+.pin-quick-sides {
+  display: inline-flex;
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  overflow: hidden;
+  background: var(--panel-2);
+}
+.pin-quick-sides button {
+  width: 24px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-faint);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.8em;
+  font-weight: 600;
+  cursor: pointer;
+}
+.pin-quick-sides button + button {
+  border-left: 1px solid var(--border);
+}
+.pin-quick-sides button:hover {
+  color: var(--text);
+}
+.pin-quick-sides button.active {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.pin-quick-add {
+  flex-shrink: 0;
+  width: 30px;
+  height: 28px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.pin-quick-place {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.pin-quick-place kbd {
+  padding: 0 5px;
+  font-size: 0.7em;
+}
+.pin-quick-place.active {
+  color: #e05a6d;
+  border-color: #e05a6d;
+  background: color-mix(in srgb, #e05a6d 12%, transparent);
+}
+
+/* live symbol generator: controls on the left, preview on the right */
+.symbol-editor .chip-builder.gen-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+  overflow: visible;
+}
+.gen-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.gen-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.gen-label {
+  font-size: 0.74em;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-faint);
+}
+.gen-seg {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  overflow: hidden;
+  background: var(--panel-2);
+}
+.gen-seg button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 6px 4px;
+  border: none;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 0.82em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.gen-seg button + button {
+  border-left: 1px solid var(--border);
+}
+.gen-seg button:hover {
+  color: var(--text);
+}
+.gen-seg button.active {
+  color: var(--accent);
+  background: var(--accent-soft);
+  font-weight: 600;
+}
+.gen-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.gen-chip {
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  color: var(--text-dim);
+  font-size: 0.8em;
+  cursor: pointer;
+}
+.gen-chip:hover {
+  border-color: var(--accent);
+  color: var(--text);
+  background: var(--accent-soft);
+}
+.gen-pins {
+  gap: 8px 12px;
+}
+.gen-pins .field {
+  gap: 4px;
+}
+.gen-pins textarea {
+  resize: vertical;
+  min-height: 44px;
+  font-size: 0.86em;
+  line-height: 1.45;
+}
+.gen-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 10px;
+}
+.gen-opt {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 0.74em;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-faint);
+}
+.gen-opt .input {
+  height: 28px;
+  font-size: 1.28em;
+  text-transform: none;
+  letter-spacing: normal;
+}
+.gen-opt select.input {
+  width: 74px;
+}
+.gen-title {
+  flex: 1;
+  min-width: 110px;
+}
+.gen-opt-check {
+  height: 28px;
+  font-size: 0.86em;
+}
+.gen-help {
+  margin: 0;
+}
+.gen-preview {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.gen-cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  font-weight: 600;
+}
+.gen-note {
+  text-align: center;
+}
+@media (max-width: 760px) {
+  .symbol-editor .chip-builder.gen-split {
+    grid-template-columns: 1fr;
+  }
+  .gen-preview {
+    position: static;
+    order: -1;
+  }
+  .gen-preview .se-schem {
+    height: 220px !important;
+  }
 }

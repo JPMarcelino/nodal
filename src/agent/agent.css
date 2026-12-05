@@ -21,8 +21,28 @@
 .agent-head {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 7px 8px 7px 10px;
+  gap: 5px;
+  padding: 7px 8px 7px 6px;
+  cursor: grab;
+  user-select: none;
+}
+
+.agent-panel.is-dragging .agent-head {
+  cursor: grabbing;
+}
+
+.agent-panel.is-dragging {
+  box-shadow: var(--shadow), 0 8px 24px rgba(0, 0, 0, 0.32);
+}
+
+.agent-grip {
+  color: var(--text-faint);
+  opacity: 0.65;
+  flex: none;
+}
+
+.agent-head:hover .agent-grip {
+  opacity: 1;
 }
 
 .agent-dot {
@@ -92,6 +112,43 @@
 .agent-icon:hover {
   background: var(--panel-3);
   color: var(--text);
+}
+
+.agent-icon.on {
+  background: color-mix(in srgb, var(--agent) 18%, transparent);
+  color: var(--agent);
+}
+
+.agent-bridge-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 8px;
+  border-radius: 7px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+}
+
+.agent-bridge-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.agent-btn.danger {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--border-strong));
+}
+
+.agent-btn.danger:hover:not(:disabled) {
+  border-color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+}
+
+.agent-log-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .agent-bar {

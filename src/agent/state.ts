@@ -46,6 +46,8 @@ export interface AgentState {
   connected: boolean;
   /** Another Nodal window took the link; do not auto-reconnect and fight over it. */
   standby: boolean;
+  /** User explicitly stopped/paused the link from the panel (keeps panel visible). */
+  paused: boolean;
   /** Last connection problem, for the panel. */
   linkError: string | null;
   /** Agents connected to the bridge right now. */
@@ -83,6 +85,8 @@ export interface AgentState {
   question: AgentQuestion | null;
   /** Panel collapsed to its header. */
   collapsed: boolean;
+  /** Custom dragged position of the floating panel inside the stage (null = default top-right). */
+  panelPos: { x: number; y: number } | null;
   /** Undoable agent steps (and how many are redoable). */
   steps: number;
   redoable: number;
@@ -95,6 +99,7 @@ interface Saved {
   guard?: GuardMode;
   follow?: boolean;
   collapsed?: boolean;
+  panelPos?: { x: number; y: number } | null;
 }
 
 function loadSaved(): Saved {
@@ -116,6 +121,7 @@ export const useAgent = create<AgentState>(() => ({
   url: saved.url && isLoopbackAgentUrl(saved.url) ? saved.url : DEFAULT_AGENT_URL,
   connected: false,
   standby: false,
+  paused: false,
   linkError: null,
   clients: 0,
   status: 'idle',
@@ -138,6 +144,7 @@ export const useAgent = create<AgentState>(() => ({
   log: [],
   question: null,
   collapsed: saved.collapsed ?? false,
+  panelPos: saved.panelPos ?? null,
   steps: 0,
   redoable: 0,
 }));
@@ -147,9 +154,12 @@ export const setAgent = (p: Partial<AgentState> | ((s: AgentState) => Partial<Ag
 
 /** Keeps the user's link and guard choices across visits. */
 useAgent.subscribe((s, prev) => {
-  if (s.enabled === prev.enabled && s.url === prev.url && s.guard === prev.guard && s.follow === prev.follow && s.collapsed === prev.collapsed) return;
+  if (s.enabled === prev.enabled && s.url === prev.url && s.guard === prev.guard && s.follow === prev.follow && s.collapsed === prev.collapsed && s.panelPos === prev.panelPos) return;
   try {
-    localStorage.setItem(LS, JSON.stringify({ enabled: s.enabled, url: s.url, guard: s.guard, follow: s.follow, collapsed: s.collapsed } satisfies Saved));
+    localStorage.setItem(
+      LS,
+      JSON.stringify({ enabled: s.enabled, url: s.url, guard: s.guard, follow: s.follow, collapsed: s.collapsed, panelPos: s.panelPos } satisfies Saved),
+    );
   } catch {
     /* ignore */
   }
@@ -162,6 +172,10 @@ export function logAgent(entry: Omit<AgentLogEntry, 'id' | 't'>): AgentLogEntry 
   const e = { ...entry, id: ++logId, t: Date.now() };
   setAgent((s) => ({ log: [...s.log.slice(-(LOG_LIMIT - 1)), e] }));
   return e;
+}
+
+export function clearAgentLog() {
+  setAgent({ log: [] });
 }
 
 /** The guard is in force: the agent is working and the user has not turned it off. */

@@ -142,7 +142,7 @@ function followTo(page: string, ids: string[], force = false) {
     if (!b) return;
     const { view, canvasSize } = S();
     const pad = 50;
-    const right = a.collapsed ? pad : PANEL_W;
+    const right = a.collapsed || a.panelPos ? pad : PANEL_W;
     const sx = b.x * view.zoom + view.x;
     const sy = b.y * view.zoom + view.y;
     const inside = !force && sx > pad && sy > pad && sx + b.w * view.zoom < canvasSize.w - right && sy + b.h * view.zoom < canvasSize.h - pad;
