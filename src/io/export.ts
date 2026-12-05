@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { resolveConnector } from '../model/connectors';
 import { createElement } from 'react';
 import { Scene, computeSceneData, pagePalette, type Palette } from '../canvas/Scene';
-import { docBounds, drawOrder, itemBounds, labelsShown, uid } from '../model/doc';
+import { attachedWires, docBounds, drawOrder, itemBounds, labelsShown, refersTo, uid } from '../model/doc';
 import { clipPolylineToRect, rectsIntersect, toWorld } from '../model/geometry';
 import { fromShapeFrame, normDeg, shapeRot } from '../model/rotation';
 import { instanceSymbol } from '../model/registry';
@@ -69,7 +69,15 @@ export function clipAreaDoc(doc: CircuitDoc, rect: Rect): CircuitDoc {
         // a cut piece keeps the wire's place in the stack (without it, every cut wire would jump in front)
         ...(it.z !== undefined ? { z: it.z } : {}),
         ...(it.style ? { style: { ...it.style } } : {}),
-        ...(it.label ? { label: it.label, ...(it.labelStyle ? { labelStyle: it.labelStyle } : {}) } : {}),
+        ...(it.label
+          ? {
+              label: it.label,
+              ...(it.labelStyle ? { labelStyle: it.labelStyle } : {}),
+              ...(it.labelAt !== undefined ? { labelAt: it.labelAt } : {}),
+              ...(it.labelSide ? { labelSide: it.labelSide } : {}),
+              ...(it.labelHidden ? { labelHidden: it.labelHidden } : {}),
+            }
+          : {}),
         ...(it.hopLayer ? { hopLayer: it.hopLayer } : {}),
       } as WireItem;
     }
@@ -91,6 +99,18 @@ function endpointOwnerId(ep: Endpoint): string | null {
  */
 export function selectionDoc(doc: CircuitDoc, ids: string[]): CircuitDoc {
   const keep = new Set(ids);
+  // a junction two or more selected parts meet at comes along (as in extractFragment), so they stay connected through it
+  const junctions: string[] = [];
+  for (const it of Object.values(doc.items)) {
+    if (it.type !== 'junction' || keep.has(it.id)) continue;
+    const into = attachedWires(doc, it.id).filter((wid) => {
+      const w = doc.items[wid] as WireItem;
+      const other = endpointOwnerId(refersTo(w.a, it.id) ? w.b : w.a);
+      return !!other && keep.has(other);
+    });
+    if (into.length >= 2) junctions.push(it.id);
+  }
+  for (const j of junctions) keep.add(j);
   for (const it of Object.values(doc.items)) {
     if (it.type !== 'wire' || keep.has(it.id)) continue;
     const oa = endpointOwnerId(it.a);
@@ -520,16 +540,33 @@ export function printDoc(doc: CircuitDoc) {
     page.textContent = `@page { size: ${mm(sheet.w)}mm ${mm(sheet.h)}mm; margin: 0 }`;
     host.appendChild(page);
   }
+  endPrint(); // a print still in flight gives way to this one
   document.body.appendChild(host);
   document.body.classList.add('printing');
+  let fallback: ReturnType<typeof setTimeout> | undefined;
   const done = () => {
+    if (cleanup === done) cleanup = null;
+    clearTimeout(timer);
+    clearTimeout(fallback);
     document.body.classList.remove('printing');
     host.remove();
     window.removeEventListener('afterprint', done);
   };
-  window.addEventListener('afterprint', done);
-  setTimeout(() => {
-    window.print();
-    setTimeout(done, 1000);
+  const timer = setTimeout(() => {
+    try {
+      window.print();
+    } finally {
+      // a throwing print() must not leave the page stuck in print mode
+      fallback = setTimeout(done, 1000);
+    }
   }, 50);
+  cleanup = done;
+  window.addEventListener('afterprint', done);
+}
+
+let cleanup: (() => void) | null = null;
+function endPrint() {
+  cleanup?.();
+  document.getElementById('print-host')?.remove();
+  document.body.classList.remove('printing');
 }

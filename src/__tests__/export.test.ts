@@ -44,6 +44,23 @@ describe('selectionDoc', () => {
     expect(wirePolyline(d, kept).length).toBeGreaterThanOrEqual(2);
   });
 
+  it('keeps a junction two selected parts meet at, and the wires through it', () => {
+    const { doc, c1, c2 } = twoResistors();
+    const j = { id: uid('j'), type: 'junction', x: 200, y: 100 } as const;
+    doc.items[j.id] = { ...j };
+    const w1: WireItem = { id: uid('w'), type: 'wire', a: { kind: 'port', comp: c1.id, port: '2' }, b: { kind: 'junction', id: j.id }, pts: [] };
+    const w2: WireItem = { id: uid('w'), type: 'wire', a: { kind: 'junction', id: j.id }, b: { kind: 'port', comp: c2.id, port: '1' }, pts: [] };
+    doc.items[w1.id] = w1;
+    doc.items[w2.id] = w2;
+    const d = selectionDoc(doc, [c1.id, c2.id]);
+    expect(d.items[j.id]).toBeDefined();
+    expect(d.items[w1.id]).toBeDefined();
+    expect(d.items[w2.id]).toBeDefined();
+    expect((d.items[w1.id] as WireItem).b).toEqual({ kind: 'junction', id: j.id });
+    // a junction only one selected part reaches stays out
+    expect(selectionDoc(doc, [c1.id]).items[j.id]).toBeUndefined();
+  });
+
   it('freezes only the unselected end of a partly-selected wire', () => {
     const { doc, c1, w } = twoResistors();
     const d = selectionDoc(doc, [w.id, c1.id]);
@@ -373,5 +390,16 @@ describe('exportDxf', () => {
     // the zone's outline is red rather than the layer's white
     expect(dxf).toMatch(/\n62\n1\n/);
     expect(dxfTexts(dxf).find((t) => t.text === 'Power')?.color).toBe(3);
+  });
+});
+
+describe('clipAreaDoc wire labels', () => {
+  it('keeps label placement and visibility on cut wires', () => {
+    const { doc, w } = twoResistors();
+    Object.assign(doc.items[w.id], { label: 'VCC', labelAt: 0.3, labelSide: 'below', labelHidden: true });
+    const out = clipAreaDoc(doc, { x: 0, y: 0, w: 1000, h: 300 });
+    const wires = Object.values(out.items).filter((it): it is WireItem => it.type === 'wire');
+    expect(wires.length).toBeGreaterThan(0);
+    for (const c of wires) expect(c).toMatchObject({ label: 'VCC', labelAt: 0.3, labelSide: 'below', labelHidden: true });
   });
 });

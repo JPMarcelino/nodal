@@ -105,7 +105,7 @@ export async function importFileText(name: string, text: string, at?: Point, svg
     if (copied) {
       if (refuseReadOnly()) return;
       const ids = importTemplateText(JSON.stringify(copied), at);
-      toast(`Inserted ${ids.length} item${ids.length === 1 ? '' : 's'} copied from Nodal`, 'success');
+      if (ids.length) toast(`Inserted ${ids.length} item${ids.length === 1 ? '' : 's'} copied from Nodal`, 'success');
       return;
     }
     // a KiCad symbol library: its parts join My symbols
@@ -142,6 +142,7 @@ export async function importFileText(name: string, text: string, at?: Point, svg
         if (refuseReadOnly()) return;
         const pageId = fromPicture ? picturePageId(src, text, picture) : undefined;
         const ids = insertCircuit(src, at, { onePage: fromPicture, page, pageId });
+        if (!ids.length) return; // refused (a gesture is running, say): nothing was added
         const drawn = docPages(src).filter((p) => pageItemIds(src, p.id).length).length;
         const what = !fromPicture && drawn > 1 ? `${drawn} pages` : `${ids.length} item${ids.length === 1 ? '' : 's'}`;
         toast(`Added “${baseName(name)}” (${what}, grouped; double-click to edit inside)`, 'success');
@@ -156,7 +157,7 @@ export async function importFileText(name: string, text: string, at?: Point, svg
       case 'nodal-fragment': {
         if (refuseReadOnly()) return;
         const ids = importTemplateText(text, at);
-        toast(`Inserted template (${ids.length} items)`, 'success');
+        if (ids.length) toast(`Inserted template (${ids.length} items)`, 'success');
         return;
       }
       default:
@@ -203,6 +204,14 @@ async function importSvgDrawing(fileName: string, text: string, at: Point, opts?
 
 /** Imports one file of any supported kind; text formats go through `importFileText`. */
 async function importOneFile(file: File, at?: Point) {
+  try {
+    await importOneFileUnsafe(file, at);
+  } catch (e) {
+    toast(`Could not import “${baseName(file.name)}”: ${(e as Error).message}`, 'error');
+  }
+}
+
+async function importOneFileUnsafe(file: File, at?: Point) {
   // a PNG exported with its circuit inside is that circuit, not a picture
   const embedded =
     /\.png$/i.test(file.name) || file.type === 'image/png' ? await sceneFromPicture(file).catch(() => null) : null;
@@ -223,7 +232,7 @@ async function importOneFile(file: File, at?: Point) {
       } else {
         pictures = [await rasterToPicture(file)];
       }
-      insertPictures(pictures, at ?? viewCentre());
+      if (!insertPictures(pictures, at ?? viewCentre()).length) return; // refused: nothing was added
       toast(`Inserted ${note}“${baseName(file.name)}”${suffix}`, 'success');
     } catch (e) {
       toast(`Could not import “${baseName(file.name)}”: ${(e as Error).message}`, 'error');
@@ -240,6 +249,10 @@ export async function importDroppedFiles(files: FileList | File[], at?: Point) {
 
 /** File → Import…: picks any supported file. */
 export async function importFile() {
-  const picked = await openAnyFile(IMPORT_FILTER);
-  if (picked) await importOneFile(picked.file);
+  try {
+    const picked = await openAnyFile(IMPORT_FILTER);
+    if (picked) await importOneFile(picked.file);
+  } catch (e) {
+    toast(`Could not import the file: ${(e as Error).message}`, 'error');
+  }
 }

@@ -164,6 +164,35 @@ describe('symbol editor session', () => {
     replaceDoc(createDoc());
   });
 
+  it('switching symbols from the page keeps the real circuit in the stash', async () => {
+    const { S, set, replaceDoc } = await import('../store/store');
+    const { createDoc } = await import('../model/doc');
+    const { openSymbolEditor, closeSymbolEditor } = await import('../store/symbolSession');
+    const circuit = createDoc('Mine');
+    replaceDoc(circuit);
+    openSymbolEditor();
+    expect(openSymbolEditor()).toBe(true); // switch while the first page is clean
+    expect(S().symbolSession!.stash.doc).toBe(circuit);
+    closeSymbolEditor();
+    expect(S().doc).toBe(circuit);
+    set({ symbolSession: null });
+    replaceDoc(createDoc());
+  });
+
+  it('a recovered draft counts as unsaved work, so closing asks first', async () => {
+    const { S, set, replaceDoc } = await import('../store/store');
+    const { createDoc } = await import('../model/doc');
+    const { openSymbolEditor, symbolDirty } = await import('../store/symbolSession');
+    replaceDoc(createDoc('Mine'));
+    openSymbolEditor();
+    expect(symbolDirty()).toBe(false);
+    const s = S().symbolSession!;
+    set({ symbolSession: { ...s, draft: { key: '', t: 0, meta: s.meta, page: { items: {}, groups: {} } as never } } });
+    expect(symbolDirty()).toBe(true);
+    set({ symbolSession: null });
+    replaceDoc(createDoc());
+  });
+
   it('cancelling leaves the circuit untouched, and live edits go to the circuit set aside', async () => {
     const { S, applyExternal, replaceDoc } = await import('../store/store');
     const { createDoc } = await import('../model/doc');

@@ -56,8 +56,8 @@ export async function pasteClipboardContent(
   if (imageBlob) {
     try {
       const pic = await (deps.rasterToPicture ?? rasterToPicture)(imageBlob);
-      (deps.insertPictures ?? insertPictures)([pic], at ?? viewCentre());
-      toast('Pasted image', 'success');
+      const ids = (deps.insertPictures ?? insertPictures)([pic], at ?? viewCentre());
+      if (ids.length) toast('Pasted image', 'success');
     } catch (e) {
       toast(`Could not paste image: ${(e as Error).message}`, 'error');
     }

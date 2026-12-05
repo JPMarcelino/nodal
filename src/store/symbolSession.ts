@@ -40,7 +40,7 @@ export function scheduleSymbolDraft() {
   clearTimeout(draftTimer);
   draftTimer = setTimeout(() => {
     const s = S().symbolSession;
-    if (!s || !symbolDirty() || s.seedIds) return;
+    if (!s || !pageChanged() || s.seedIds) return;
     try {
       localStorage.setItem(DRAFT_KEY, JSON.stringify({ key: s.editing ?? '', t: Date.now(), meta: s.meta, page: pageOf(S().doc) } satisfies SymbolDraft));
     } catch {
@@ -79,12 +79,11 @@ export interface OpenSymbolOptions {
 
 /** Opens the symbol editor page. Returns false when it can't open (read-only circuit, a drag running). */
 export function openSymbolEditor(opts: OpenSymbolOptions = {}): boolean {
-  const s = S();
-  if (readOnly(s)) {
+  if (readOnly(S())) {
     readOnlyNotice();
     return false;
   }
-  if (s.symbolSession) {
+  if (S().symbolSession) {
     // switching symbols (a type of the one open, say): only once this one is saved or dropped
     if (symbolDirty()) {
       toast('Save or cancel the symbol you are editing first', 'info');
@@ -92,6 +91,8 @@ export function openSymbolEditor(opts: OpenSymbolOptions = {}): boolean {
     }
     closeSymbolEditor();
   }
+  // read after the page above was closed: the stash must snapshot the real circuit, not a symbol page
+  const s = S();
   const editing = opts.editing ?? null;
   const original: SymbolDef | null = editing ? getSymbol(S().doc, editing) : null;
   let meta: SymbolSource;
@@ -189,10 +190,14 @@ function selectionDoc(src: CircuitDoc, ids: string[]): CircuitDoc {
   return doc;
 }
 
-/** Whether the symbol page has changes that would be lost. */
-export function symbolDirty(): boolean {
+function pageChanged(): boolean {
   const s = S();
   return !!s.symbolSession && (s.past.length > 0 || s.symbolSession.metaDirty);
+}
+
+/** Whether closing the symbol page would lose something: edits, or a recovered draft not yet restored or dismissed. */
+export function symbolDirty(): boolean {
+  return pageChanged() || !!S().symbolSession?.draft;
 }
 
 /** Changes the symbol's own fields (name, prefix, …). */

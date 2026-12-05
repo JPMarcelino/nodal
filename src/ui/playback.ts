@@ -161,3 +161,11 @@ export function seek(t: number) {
   showTime(Math.max(0, Math.min(playPlan().total, t)));
   lastFrame = performance.now();
 }
+
+/** Stops playback and drops presentation / explain state: nothing of it carries over to another circuit. */
+export function resetExplain() {
+  if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(raf);
+  flight++; // cancel any glide in progress
+  plan = null;
+  setX({ playing: false, playT: 0, presenting: null, traces: [], editing: null, laserDown: false, timelineOpen: false });
+}

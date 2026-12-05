@@ -5,7 +5,8 @@ import { docPages, normalizePages, pagesWithItems, viewDoc } from '../model/page
 import { sampleDoc } from '../model/sample';
 import { toBomCsv, toKicadNetlist, toSpiceNetlist } from '../model/netlist';
 import type { CircuitDoc, Rect } from '../model/types';
-import { S, imageExportOptions, newDoc, replaceDoc, set, toast, vdoc, type ExportScope } from '../store/store';
+import { S, imageExportOptions, newDoc, replaceDoc, set, sharedDoc, toast, vdoc, type ExportScope } from '../store/store';
+import { resetExplain } from '../ui/playback';
 
 export { imageExportOptions };
 import { fitView } from '../store/actions';
@@ -28,9 +29,11 @@ const OPEN_FILTER = [{ name: 'Nodal circuit (or a PNG / SVG exported with it)', 
  * save them first. Resolves false when the user would rather keep editing.
  */
 async function confirmDiscard(action: string): Promise<boolean> {
-  if (!S().dirty || !Object.keys(S().doc.items).length) return true;
+  // with the symbol editor open the circuit is set aside: its own state counts, and "Save" would write the page
+  const circuit = sharedDoc();
+  if (!(S().symbolSession ? S().symbolSession!.stash.dirty : S().dirty)) return true;
   const choice = await ask(
-    `Save changes to “${S().doc.name}”?`,
+    `Save changes to “${circuit.name}”?`,
     `You have unsaved changes. ${action} replaces this circuit. Save a version first (File → Save version) if you may want it back.`,
     [
       { label: 'Don’t save', value: 'discard', kind: 'danger' },
@@ -44,9 +47,18 @@ async function confirmDiscard(action: string): Promise<boolean> {
   return true;
 }
 
+/** The circuit is set aside while the symbol editor is open: files can't be replaced or written until it is closed. */
+function symbolEditorOpen(): boolean {
+  if (!S().symbolSession) return false;
+  toast('Close the symbol editor first', 'info');
+  return true;
+}
+
 export async function fileNew() {
+  if (symbolEditorOpen()) return;
   if (!(await confirmDiscard('A new circuit'))) return;
   newDoc();
+  resetExplain();
   setTimeout(() => fitView(), 0);
 }
 
@@ -56,6 +68,7 @@ export async function fileNew() {
  * A library, template or copied selection is offered as an import instead.
  */
 export async function fileOpen() {
+  if (symbolEditorOpen()) return;
   let picked: Awaited<ReturnType<typeof openAnyFile>>;
   try {
     picked = await openAnyFile(OPEN_FILTER);
@@ -90,6 +103,7 @@ export async function fileOpen() {
       if (!(await confirmDiscard('Opening a file'))) return;
       // no path: saving must not write the circuit over the picture, and it is not a .nodal file yet
       replaceDoc(doc, null);
+      resetExplain();
       set({ dirty: true });
       setTimeout(() => fitView(), 0);
       toast(`Opened the circuit inside the picture: ${doc.name}`, 'success');
@@ -127,26 +141,32 @@ async function offerImport(name: string, text: string, format: Exclude<NodalFile
 
 /** Opens a circuit kept in version history (one that was closed or replaced). */
 export async function openFromHistory(doc: CircuitDoc) {
+  if (symbolEditorOpen()) return false;
   if (!(await confirmDiscard('Opening another circuit'))) return;
   // history entries can predate the loader's page-colour sanitising
   replaceDoc(normalizePages({ ...doc, settings: { ...doc.settings, background: safeColour(doc.settings.background) } }), null);
+  resetExplain();
   // it only exists on this device until it is saved to a file
   set({ dirty: true });
   setTimeout(() => fitView(), 0);
   toast(`Opened “${doc.name}”`, 'success');
+  return true;
 }
 
 /** Opens the built-in example circuit (the 555 LED flasher) as a new, unsaved circuit. */
 export async function openExample() {
+  if (symbolEditorOpen()) return;
   if (!(await confirmDiscard('Opening the example'))) return;
   const doc = sampleDoc();
   replaceDoc(doc, null);
+  resetExplain();
   setTimeout(() => fitView(), 0);
   toast(`Opened the example: “${doc.name}”`, 'success');
 }
 
 function loadCircuit(doc: CircuitDoc, path: string | null) {
   replaceDoc(doc, path);
+  resetExplain();
   setTimeout(() => fitView(), 0);
   toast(`Opened “${doc.name}”`, 'success');
 }
@@ -176,6 +196,7 @@ export async function openSessionCopy(doc: CircuitDoc): Promise<boolean> {
     return false;
   }
   replaceDoc(copy, null);
+  resetExplain();
   set({ dirty: true });
   setTimeout(() => fitView(), 0);
   return true;
@@ -192,6 +213,10 @@ export function circuitToText(doc: CircuitDoc): string {
 
 /** Saves the circuit to a file; resolves true once it is saved. */
 export async function fileSave(saveAs = false): Promise<boolean> {
+  if (S().symbolSession) {
+    toast('Save or cancel the symbol you are editing first: the circuit file can’t be written from the symbol page', 'info');
+    return false;
+  }
   const { doc, filePath } = S();
   try {
     const res = await saveFile(circuitToText(doc), `${sanitizeName(doc.name)}.nodal`, NODAL_FILTER, saveAs ? null : filePath);
