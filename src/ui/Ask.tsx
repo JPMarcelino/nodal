@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { create } from 'zustand';
 
 /*
@@ -22,9 +23,13 @@ interface AskState {
 
 export const useAsk = create<{ q: AskState | null }>(() => ({ q: null }));
 
+/** What had focus when the question opened; it gets focus back when the question closes. */
+let opener: HTMLElement | null = null;
+
 /** Asks a question; resolves with the chosen button's value (or `dismiss` on Esc). */
 export function ask<T>(title: string, message: string | undefined, buttons: AskButton<T>[], dismiss: T): Promise<T> {
   return new Promise((resolve) => {
+    if (!useAsk.getState().q) opener = typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null;
     // a question already showing counts as dismissed
     useAsk.getState().q?.resolve(useAsk.getState().q?.dismiss);
     useAsk.setState({ q: { title, message, buttons: buttons as AskButton<unknown>[], dismiss, resolve: resolve as (v: unknown) => void } });
@@ -47,6 +52,18 @@ if (typeof window !== 'undefined') {
       const q = useAsk.getState().q;
       if (!q) return;
       e.stopImmediatePropagation();
+      // Tab cycles inside the question rather than wandering off to the app behind it
+      if (e.key === 'Tab') {
+        const all = [...document.querySelectorAll<HTMLElement>('.ask button:not(:disabled), .ask [href], .ask input, .ask select, .ask textarea')];
+        if (!all.length) return e.preventDefault();
+        const inside = !!document.activeElement?.closest('.ask');
+        const edge = e.shiftKey ? all[0] : all[all.length - 1];
+        if (!inside || document.activeElement === edge) {
+          e.preventDefault();
+          (e.shiftKey ? all[all.length - 1] : all[0]).focus();
+        }
+        return;
+      }
       if (e.key !== 'Escape') return;
       e.preventDefault();
       q.resolve(q.dismiss);
@@ -58,6 +75,15 @@ if (typeof window !== 'undefined') {
 
 export function AskHost() {
   const q = useAsk((s) => s.q);
+  const open = !!q;
+  // focus goes back to whatever had it before the question appeared
+  useEffect(() => {
+    if (!open) return;
+    return () => {
+      if (opener?.isConnected && opener !== document.body) opener.focus();
+      opener = null;
+    };
+  }, [open]);
   const answer = (v: unknown) => {
     q?.resolve(v);
     useAsk.setState({ q: null });

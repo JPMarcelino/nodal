@@ -12,7 +12,13 @@ export function PageBar() {
   const active = useStore((s) => resolvePage(s.doc, s.page));
   // View mode or a view-only session: pages can be shown, not changed
   const viewOnly = useStore(readOnly);
-  const [renaming, setRenaming] = useState<string | null>(null);
+  const [renaming, setRenamingState] = useState<string | null>(null);
+  // Esc leaves the rename field without the blur handler committing what was typed
+  const cancelled = useRef(false);
+  const setRenaming = (id: string | null) => {
+    if (id) cancelled.current = false;
+    setRenamingState(id);
+  };
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const [drag, setDrag] = useState<{ id: string; over: number } | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -64,13 +70,13 @@ export function PageBar() {
               defaultValue={p.name}
               onFocus={(e) => e.target.select()}
               onBlur={(e) => {
-                A.renamePageTo(p.id, e.target.value);
+                if (!cancelled.current) A.renamePageTo(p.id, e.target.value);
                 setRenaming(null);
               }}
               onKeyDown={(e) => {
                 e.stopPropagation();
                 if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
-                else if (e.key === 'Escape') setRenaming(null);
+                else if (e.key === 'Escape') (cancelled.current = true, setRenaming(null));
               }}
             />
           ) : (

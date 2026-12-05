@@ -63,6 +63,7 @@ import { closeSymbolEditor, openSymbolEditor } from '../store/symbolSession';
 import { useCollab } from '../collab/session';
 import { A, AGENT_COLOR, logAgent, setAgent } from './state';
 import { AgentError, agentFuture, agentPast, asAgent, clearSteps, commitDiff, conflicts, type Tx } from './tx';
+import { buildVisionOverlay, inspectLayout } from './vision';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type P = Record<string, any>;
@@ -638,16 +639,22 @@ export const METHODS: Record<string, Handler> = {
   },
   'session.pointAt': (p, ctx) => {
     const doc = ctx.tx.doc;
+    const prev = A().cursor;
+    const now = Date.now();
     if (p.ids) {
       const ids = resolveIds(doc, p.ids);
       const page = itemPage(doc, doc.items[ids[0]]);
       const b = docBounds(viewDoc(doc, page), ids);
       if (!b) fail('bad_params', 'nothing to point at');
-      setAgent({ cursor: { ...rectCentre(b!), page }, flash: { ids, page, t: Date.now() } });
+      const nextCursor = { ...rectCentre(b!), page };
+      const prevCursor = prev && prev.page === page && Math.hypot(nextCursor.x - prev.x, nextCursor.y - prev.y) > 12 ? { ...prev, t: now } : undefined;
+      setAgent({ cursor: nextCursor, ...(prevCursor ? { prevCursor } : {}), flash: { ids, kind: 'inspect', page, t: now } });
       return { ok: true };
     }
     const page = ctx.tx.resolvePage(p.page);
-    setAgent({ cursor: { ...pt(p, 'point'), page } });
+    const nextCursor = { ...pt(p, 'point'), page };
+    const prevCursor = prev && prev.page === page && Math.hypot(nextCursor.x - prev.x, nextCursor.y - prev.y) > 12 ? { ...prev, t: now } : undefined;
+    setAgent({ cursor: nextCursor, ...(prevCursor ? { prevCursor } : {}) });
     return { ok: true };
   },
   'session.log': (p) => A().log.slice(-(Number(p.limit) || 50)).map(({ t, kind, method, text, tone }) => ({ t, kind, method, text, tone })),
@@ -915,15 +922,39 @@ export const METHODS: Record<string, Handler> = {
         return fail('bad_params', 'format must be svg, png, dxf, spice, kicad, bom or json');
     }
   },
+  'doc.inspect': (p, ctx) => {
+    const page = ctx.tx.resolvePage(p.page);
+    return inspectLayout(ctx.tx.doc, page, p.includeErc !== false);
+  },
   'doc.screenshot': async (p, ctx) => {
-    const d = drawingDoc(ctx, p);
-    const opts = svgOpts(p);
+    let targetParams = p;
+    let scanPage = ctx.tx.resolvePage(p.page);
+    if (p.viewport) {
+      const s = S();
+      const zoom = s.view.zoom || 1;
+      scanPage = ctx.tx.resolvePage(s.page ?? undefined);
+      targetParams = {
+        ...p,
+        page: scanPage,
+        rect: {
+          x: -s.view.x / zoom,
+          y: -s.view.y / zoom,
+          w: Math.max(40, s.canvasSize.w / zoom),
+          h: Math.max(40, s.canvasSize.h / zoom),
+        },
+      };
+    }
+    const d = drawingDoc(ctx, targetParams);
+    const opts = svgOpts(targetParams);
     await prepareMath(d);
     const box = exportBox(d, opts);
+    const overlay = p.grid || p.annotate ? buildVisionOverlay(d, box, { grid: !!p.grid, annotate: !!p.annotate, theme: opts.theme }) : undefined;
     const max = Math.min(4096, Math.max(200, Number(p.maxSize) || 1600));
     const scale = Math.min(3, max / Math.max(box.w, box.h, 1));
-    const blob = await exportPng(d, { ...opts, scale });
-    return { mime: 'image/png', base64: await blobToBase64(blob), bounds: { x: r1(box.x), y: r1(box.y), w: r1(box.w), h: r1(box.h) }, scale: r1(scale) };
+    // Show a brief viewfinder scan pulse on the canvas so the user sees what the agent just looked at
+    setAgent({ scan: { rect: box, page: scanPage, t: Date.now() } });
+    const blob = await exportPng(d, { ...opts, overlay, scale });
+    return { mime: 'image/png', base64: await blobToBase64(blob), bounds: { x: r1(box.x), y: r1(box.y), w: r1(box.w), h: r1(box.h) }, scale: r1(scale), page: scanPage };
   },
   'doc.stats': (_p, ctx) => {
     const doc = ctx.tx.doc;

@@ -37,6 +37,7 @@ import type { Tool } from '../model/types';
 import * as A from '../store/actions';
 import { openExport } from '../io/fileActions';
 import { COMMANDS, COMMAND_MAP, keysFor, prettyKey } from '../store/commands';
+import { shortcutHint } from './controls';
 import { S, mutate, readOnly, redo, set, undo, useStore } from '../store/store';
 import { CollabBar } from './CollabBar';
 import { Logo } from './Logo';
@@ -178,12 +179,18 @@ function ZoomMenu({ zoom }: { zoom: number }) {
   useEffect(() => {
     if (!open) return;
     const close = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    // capture phase: Esc closes only this menu, the canvas never sees it
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      setOpen(false);
+    };
     window.addEventListener('pointerdown', close);
-    window.addEventListener('keydown', esc);
+    window.addEventListener('keydown', esc, true);
     return () => {
       window.removeEventListener('pointerdown', close);
-      window.removeEventListener('keydown', esc);
+      window.removeEventListener('keydown', esc, true);
     };
   }, [open]);
   const item = (label: string, run: () => void, key?: string, disabled = false, on = false) => (
@@ -244,6 +251,8 @@ function DocName() {
   const locked = useStore(readOnly);
   const [editing, setEditing] = useState(false);
   const [v, setV] = useState(name);
+  // Esc leaves the field without the blur handler committing what was typed
+  const cancelled = useRef(false);
   useEffect(() => setV(name), [name]);
   if (editing)
     return (
@@ -254,11 +263,13 @@ function DocName() {
         onChange={(e) => setV(e.target.value)}
         onBlur={() => {
           setEditing(false);
+          if (cancelled.current) return;
           if (v.trim() && v !== name) mutate((d) => void (d.name = v.trim()));
         }}
         onKeyDown={(e) => {
           if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
           if (e.key === 'Escape') {
+            cancelled.current = true;
             setV(name);
             setEditing(false);
           }
@@ -268,7 +279,7 @@ function DocName() {
   const saveKey = prettyKey(keysFor('file.save')[0] ?? '');
   const state = dirty ? `Unsaved changes${saveKey ? ` — ${saveKey} saves` : ''}` : '';
   return (
-    <button className="doc-name" onClick={() => !locked && setEditing(true)} title={locked ? name : state ? `Rename circuit\n${state}` : 'Rename circuit'}>
+    <button className="doc-name" onClick={() => !locked && (cancelled.current = false, setEditing(true))} title={locked ? name : state ? `Rename circuit\n${state}` : 'Rename circuit'}>
       <span className="doc-name-text">{name}</span>
       {!locked && <Pencil size={12} className="doc-name-pen" />}
       {dirty ? <span className="dirty-dot" /> : justSaved && <Check size={13} className="saved-tick" />}
@@ -325,10 +336,10 @@ export function TopBar() {
         </button>
         <span className="divider" />
         <ZoomMenu zoom={zoom} />
-        <button className={left ? 'icon-btn active' : 'icon-btn'} onClick={() => set({ leftPanel: !left })} title="Toggle library (Ctrl+B)">
+        <button className={left ? 'icon-btn active' : 'icon-btn'} onClick={() => set({ leftPanel: !left })} title={`Toggle library${shortcutHint('view.library')}`}>
           <PanelLeft size={16} />
         </button>
-        <button className={right ? 'icon-btn active' : 'icon-btn'} onClick={() => set({ rightPanel: !right })} title="Toggle properties (Ctrl+I)">
+        <button className={right ? 'icon-btn active' : 'icon-btn'} onClick={() => set({ rightPanel: !right })} title={`Toggle properties${shortcutHint('view.inspector')}`}>
           <PanelRight size={16} />
         </button>
         <button className="icon-btn tb-optional" onClick={() => set({ dialog: 'shortcuts' })} title="Keyboard shortcuts (?)">

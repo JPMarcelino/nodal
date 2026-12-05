@@ -72,7 +72,8 @@ interface PortInfo {
 type Handle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w' | 'p1' | 'p2';
 
 type Gesture =
-  | { kind: 'pan'; client: Point; view: { x: number; y: number } }
+  /** `resume`: a click-by-click wire, polygon or path, or an armed / carried move, set aside for the pan and picked up again after it. */
+  | { kind: 'pan'; client: Point; resume?: Gesture | null }
   | { kind: 'marquee'; start: Point; cur: Point; additive: boolean; keep?: boolean }
   /**
    * `pick`: selected by a click without a drag: the item pressed when it was already
@@ -226,6 +227,8 @@ export function Canvas() {
   // a library part dragged over the canvas, drawn snapped where it would land
   const [dragSym, setDragSym] = useState<string | null>(null);
   const [editingText, setEditingText] = useState<string | null>(null);
+  /** The text the editor is open on was just placed with the Text tool: the documents before and right after it was. */
+  const freshText = useRef<{ id: string; before: CircuitDoc; created: CircuitDoc } | null>(null);
   const [editingLabel, setEditingLabel] = useState<{ id: string; which: 'ref' | 'value' } | null>(null);
   const [renamingGroup, setRenamingGroup] = useState<string | null>(null);
   const lastClick = useRef<{ t: number; p: Point }>({ t: 0, p: { x: 0, y: 0 } });
@@ -608,7 +611,7 @@ export function Canvas() {
     const ids = any ? Object.keys(d.items).reverse() : S().selection;
     for (const id of ids) {
       const c = d.items[id];
-      if (c?.type !== 'component') continue;
+      if (c?.type !== 'component' || c.locked) continue;
       const def = instanceSymbol(d, c);
       const L = labelLayout(c, def);
       const shown = labelsShown(d.settings, c, def);
@@ -997,11 +1000,19 @@ export function Canvas() {
     if (id) set({ selection: [id] });
   };
 
-  // switching tools drops a half-drawn polygon or path
+  // switching tools drops a half-drawn polygon or path; arming a part or any tool but Wire / Select drops a click-by-click wire
   useEffect(() => {
     if (gRef.current?.kind === 'polygon' && tool !== 'polygon') setGesture(null);
     if (gRef.current?.kind === 'path' && tool !== 'path') setGesture(null);
-  }, [tool]);
+    if (gRef.current?.kind === 'wire' && (placing || (tool !== 'wire' && tool !== 'select'))) setGesture(null);
+  }, [tool, placing]);
+
+  // alignment guides belong to the drag that drew them
+  useEffect(() => {
+    if (gestureKind === 'move' || gestureKind === 'label') return;
+    setGuides((gd) => (gd.length ? [] : gd));
+    setSpaceGuides((gd) => (gd.length ? [] : gd));
+  }, [gestureKind]);
 
   /* ------------------------------ path ------------------------------ */
 
@@ -1170,10 +1181,12 @@ export function Canvas() {
   const abortGesture = () => {
     const g = gRef.current;
     if (!g) return;
-    if (g.kind === 'move' || g.kind === 'conn' || g.kind === 'polyPart' || g.kind === 'segment' || g.kind === 'resize' || g.kind === 'rotate' || g.kind === 'scale' || g.kind === 'groupScale' || g.kind === 'label' || g.kind === 'shapeTitle' || g.kind === 'node' || g.kind === 'endpoint') endGesture(false);
+    // whatever kind it is (a wire label drag, a pan holding a carried move…), a running store gesture is undone
+    if (inGesture()) endGesture(false);
     setGesture(null);
-    // a cancelled copy takes its staged items with it
-    if (g.kind === 'move' && g.floating) set({ selection: S().selection.filter((id) => vdoc().items[id]) });
+    // a cancelled copy takes its staged items with it (also when a pan had set the carried move aside)
+    const held = g.kind === 'pan' ? g.resume : g;
+    if (held?.kind === 'move' && held.floating) set({ selection: S().selection.filter((id) => vdoc().items[id]) });
     set({ wirePart: null });
   };
 
@@ -1324,7 +1337,15 @@ export function Canvas() {
     if (e.button === 2) return;
     const v = S().view;
     if (e.button === 1 || spaceDown || tool === 'pan') {
-      setGesture({ kind: 'pan', client, view: { x: v.x, y: v.y } });
+      // panning mid-way through a click-by-click drawing or a carried move sets it aside until the pan ends;
+      // anything else (a drag in progress) is dropped, so its store gesture can't outlive it
+      const cur = gRef.current;
+      const resumable = cur?.kind === 'arm' || (cur?.kind === 'move' && cur.floating) || (cur?.kind === 'wire' && !cur.fromDrag) || cur?.kind === 'polygon' || (cur?.kind === 'path' && !cur.drag);
+      if (!resumable) {
+        if (cur) abortGesture();
+        else if (inGesture()) endGesture(false);
+      }
+      setGesture({ kind: 'pan', client, resume: resumable ? cur : null });
       return;
     }
     if (e.button !== 0) return;
@@ -1462,6 +1483,7 @@ export function Canvas() {
         }
       }
       const p = sp(w);
+      const before = S().doc;
       let id = '';
       mutate((d) => {
         const s = makeShape(d as CircuitDoc, 'text', p.x, p.y, 40, 20, toolPreset('text'));
@@ -1473,6 +1495,7 @@ export function Canvas() {
         id = s.id;
       });
       if (!id) return;
+      freshText.current = { id, before, created: S().doc };
       set({ selection: [id] });
       setEditingText(id);
       return;
@@ -1826,7 +1849,9 @@ export function Canvas() {
     const v = S().view;
     switch (g.kind) {
       case 'pan':
-        set({ view: { ...v, x: g.view.x + e.clientX - g.client.x, y: g.view.y + e.clientY - g.client.y } });
+        // step from the view as it is now, so a wheel zoom mid-pan isn't undone by the next move
+        set({ view: { ...v, x: v.x + e.clientX - g.client.x, y: v.y + e.clientY - g.client.y } });
+        setGesture({ ...g, client: { x: e.clientX, y: e.clientY } });
         break;
       case 'marquee':
         setGesture({ ...g, cur: w });
@@ -2207,7 +2232,7 @@ export function Canvas() {
     const w = toWorldPt(e.clientX, e.clientY);
     switch (g.kind) {
       case 'pan':
-        setGesture(null);
+        setGesture(g.resume ?? null);
         break;
       case 'marquee': {
         const r = rectFromPoints(g.start, w);
@@ -2394,6 +2419,9 @@ export function Canvas() {
       rotateFloating(g0);
       return;
     }
+    // a right click while a button is still dragging something leaves the drag (and the selection) alone
+    const dragging = !!g0 && g0.kind !== 'arm' && g0.kind !== 'polygon' && !(g0.kind === 'wire' && !g0.fromDrag) && !(g0.kind === 'path' && !g0.drag);
+    if (dragging && mousePressed.current) return;
     if (g0?.kind === 'wire') {
       // Cadence: the right button flips which way the wire bends; elsewhere it cancels the wire
       if (S().prefs.shortcuts === 'cadence') setGesture({ ...g0, hFirst: !g0.hFirst, postureSet: true });
@@ -2970,7 +2998,16 @@ export function Canvas() {
       <ExplainLayer data={data} wrapRef={wrapRef} />
       <FollowFrame />
       <GroupCrumbs />
-      {editingText && <TextEditor id={editingText} onDone={() => setEditingText(null)} />}
+      {editingText && (
+        <TextEditor
+          id={editingText}
+          fresh={freshText.current?.id === editingText ? freshText.current : null}
+          onDone={() => {
+            freshText.current = null;
+            setEditingText(null);
+          }}
+        />
+      )}
       {editingLabel && <LabelEditor {...editingLabel} onDone={() => setEditingLabel(null)} />}
       {renamingGroup && <GroupNameEditor gid={renamingGroup} onDone={() => setRenamingGroup(null)} />}
       {prefs.showMinimap && <Minimap data={data} />}
@@ -3263,7 +3300,7 @@ function droppedOffCanvas(wrap: HTMLElement | null, x: number, y: number): boole
 let pendingEquation: string | null = null;
 
 /** Inline editor for free text and for rectangle / zone / ellipse titles. */
-function TextEditor({ id, onDone }: { id: string; onDone: () => void }) {
+function TextEditor({ id, fresh, onDone }: { id: string; fresh: { before: CircuitDoc; created: CircuitDoc } | null; onDone: () => void }) {
   const doc = useViewDoc();
   const view = useStore((s) => s.view);
   const it = doc.items[id] as ShapeItem | undefined;
@@ -3306,10 +3343,25 @@ function TextEditor({ id, onDone }: { id: string; onDone: () => void }) {
   const ctr = rectCentre(shapeBox(it));
   const left = at.x * view.zoom + view.x - 4;
   const top = at.y * view.zoom + view.y - 2;
+  /** Nothing has happened since the Text tool placed this text: its creation is still the newest undo step. */
+  const untouched = () => !!fresh && S().doc === fresh.created && S().past[S().past.length - 1] === fresh.before;
+  const unselect = () => set({ selection: S().selection.filter((x) => x !== id) });
+  /** Takes a just-placed text back out, creation undo step and all. */
+  const discard = () => {
+    const s = S();
+    set({ doc: fresh!.before, past: s.past.slice(0, -1) });
+    unselect();
+  };
   const commit = () => {
     if (done.current) return;
     done.current = true;
     const text = value;
+    const folds = untouched();
+    if (folds && !text.trim()) {
+      discard();
+      onDone();
+      return;
+    }
     mutate((d) => {
       const s = d.items[id] as ShapeItem;
       if (!s) return;
@@ -3321,10 +3373,16 @@ function TextEditor({ id, onDone }: { id: string; onDone: () => void }) {
       s.text = text;
       if (s.kind === 'text') Object.assign(s, measureTextShape(s));
     });
+    // placing the text and typing it are one undo step
+    const s = S();
+    if (folds && s.past[s.past.length - 1] === fresh!.created) set({ past: s.past.slice(0, -1) });
+    if (!vdoc().items[id]) unselect();
     onDone();
   };
   const cancel = () => {
     done.current = true;
+    // Esc on a text just placed and left as it came takes it away again
+    if (untouched()) discard();
     onDone();
   };
   return (

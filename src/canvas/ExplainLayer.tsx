@@ -661,6 +661,22 @@ export const ExplainLayer = memo(function ExplainLayer({ data, wrapRef }: { data
     }
   };
 
+  /** The system took the pointer away (a touch turned into a scroll, a dialog stole it…): drop the stroke or drag, keep nothing. */
+  const onPointerCancel = (e: React.PointerEvent) => {
+    // a cancel carries no button (e.button is -1), so it can't go through onPointerUp
+    e.stopPropagation();
+    stopHold();
+    cancelInkPaint();
+    const cur = gRef.current;
+    if (cur?.kind === 'laser') {
+      laser.current.pop();
+      setX({ laserDown: false });
+    }
+    // a callout being moved or re-pointed goes back where it was
+    if (inGesture()) endGesture(false);
+    setGesture(null);
+  };
+
   /* ----------------------------- render ----------------------------- */
 
   const palette = pagePalette(doc.settings, EDITOR_PALETTE);
@@ -827,7 +843,7 @@ export const ExplainLayer = memo(function ExplainLayer({ data, wrapRef }: { data
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
-        onPointerCancel={onPointerUp}
+        onPointerCancel={onPointerCancel}
         onPointerLeave={() => {
           setCursor(null);
           setOverCallout(null);

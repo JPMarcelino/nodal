@@ -215,8 +215,26 @@ function wsConnection(socket, onMessage, onClose) {
   });
   socket.on('error', () => socket.destroy());
   return {
-    send: (text) => !closed && socket.write(wsFrame(text)),
-    ping: () => !closed && socket.write(wsFrame(Buffer.alloc(0), 9)),
+    send: (text) => {
+      if (closed) return false;
+      try {
+        socket.write(wsFrame(text));
+        return true;
+      } catch {
+        close();
+        return false;
+      }
+    },
+    ping: () => {
+      if (closed) return false;
+      try {
+        socket.write(wsFrame(Buffer.alloc(0), 9));
+        return true;
+      } catch {
+        close();
+        return false;
+      }
+    },
     close,
   };
 }
@@ -247,7 +265,13 @@ class Bridge {
 
   emit(event) {
     const line = `data: ${JSON.stringify(event)}\n\n`;
-    for (const res of this.sse) res.write(line);
+    for (const res of [...this.sse]) {
+      try {
+        res.write(line);
+      } catch {
+        this.sse.delete(res);
+      }
+    }
   }
 
   attachApp(conn) {
@@ -289,6 +313,7 @@ class Bridge {
     }
     if (msg.type === 'hello') {
       this.appInfo = msg;
+      if (msg.catalog && Array.isArray(msg.catalog.methods) && msg.catalog.methods.length) catalog = msg.catalog;
       this.emit({ kind: 'system', text: `Nodal ${msg.version} connected (${msg.doc?.name ?? 'untitled'})` });
     } else if (msg.type === 'result') {
       const p = this.pending.get(msg.id);
@@ -317,15 +342,29 @@ class Bridge {
     });
   }
 
-  async call(method, params = {}) {
-    if (method === 'bridge.status') return { result: { app: !!this.app, appInfo: this.appInfo, clients: this.clients(), port: PORT } };
+  cancel(callId) {
+    const p = this.pending.get(callId);
+    if (!p) return false;
+    clearTimeout(p.timer);
+    this.pending.delete(callId);
+    this.app?.send(JSON.stringify({ type: 'cancel', id: callId }));
+    p.resolve({ error: { code: 'cancelled', message: 'Call was cancelled by the client.' } });
+    return true;
+  }
+
+  async call(method, params = {}, opts = {}) {
+    if (method === 'bridge.status') return { result: { app: !!this.app, appInfo: this.appInfo && { version: this.appInfo.version, doc: this.appInfo.doc, methods: this.appInfo.methods }, clients: this.clients(), port: PORT } };
     if (!(await this.waitForApp(Number(process.env.NODAL_AGENT_WAIT_MS || 15000)))) {
       return { error: { code: 'no_app', message: `No Nodal window is linked. Open Nodal and turn on File → AI agent link (or open it with ?agent) — it connects to ws://${HOST}:${PORT}/app.` } };
     }
+    const app = this.app;
+    if (!app) {
+      return { error: { code: 'app_gone', message: 'Nodal disconnected before the call could be sent.' } };
+    }
     const id = this.nextId++;
+    opts.onCallId?.(id);
     const ms = method === 'session.waitForUser' ? Math.min(610000, Number(params?.timeoutMs ?? 120000) + 10000) : CALL_TIMEOUT;
     return new Promise((resolve) => {
-      const app = this.app;
       const timer = setTimeout(() => {
         this.pending.delete(id);
         // a call still waiting in the app's queue is skipped, so a retry can't run it twice
@@ -333,7 +372,11 @@ class Bridge {
         resolve({ error: { code: 'timeout', message: `${method} got no answer from Nodal within ${ms / 1000}s. If it had not started yet it was cancelled; if it was already running it may still have taken effect, so check before retrying.` } });
       }, ms);
       this.pending.set(id, { resolve, timer });
-      this.app.send(JSON.stringify({ type: 'call', id, method, params }));
+      if (!app.send(JSON.stringify({ type: 'call', id, method, params }))) {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        resolve({ error: { code: 'app_gone', message: 'Nodal disconnected before the call could be sent.' } });
+      }
     });
   }
 
@@ -363,6 +406,10 @@ class Bridge {
       return;
     }
     const key = req.headers['sec-websocket-key'];
+    if (typeof key !== 'string' || !key.trim()) {
+      socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
+      return;
+    }
     const accept = createHash('sha1').update(key + WS_GUID).digest('base64');
     socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
     socket.setNoDelay(true);
@@ -400,7 +447,15 @@ class Bridge {
       res.write(`data: ${JSON.stringify({ kind: 'system', text: this.app ? 'Nodal is linked' : 'Waiting for Nodal' })}\n\n`);
       this.sse.add(res);
       this.tellClients();
-      const keep = setInterval(() => res.write(': keep-alive\n\n'), 20000);
+      const keep = setInterval(() => {
+        try {
+          res.write(': keep-alive\n\n');
+        } catch {
+          clearInterval(keep);
+          this.sse.delete(res);
+          this.tellClients();
+        }
+      }, 20000);
       req.on('close', () => {
         clearInterval(keep);
         this.sse.delete(res);
@@ -438,7 +493,20 @@ async function connectBridge() {
   const bridge = new Bridge();
   try {
     await bridge.listen();
-    return { call: (m, p) => bridge.call(m, p), local: bridge, events: (fn) => (bridge.sse.add({ write: (l) => fn(JSON.parse(l.slice(6))) }), bridge.tellClients()) };
+    return {
+      call: (m, p, opts) => bridge.call(m, p, opts),
+      cancel: (id) => bridge.cancel(id),
+      local: bridge,
+      events: (fn, signal) => {
+        const sink = { write: (l) => fn(JSON.parse(l.slice(6))) };
+        bridge.sse.add(sink);
+        bridge.tellClients();
+        signal?.addEventListener('abort', () => {
+          bridge.sse.delete(sink);
+          bridge.tellClients();
+        });
+      },
+    };
   } catch (e) {
     if (e.code !== 'EADDRINUSE') throw e;
   }
@@ -446,22 +514,32 @@ async function connectBridge() {
   const base = `http://${HOST}:${PORT}`;
   const health = await fetch(`${base}/health`).then((r) => r.json()).catch(() => null);
   if (!health?.bridge) throw new Error(`Port ${PORT} is taken by something that is not a Nodal agent bridge (set NODAL_AGENT_PORT)`);
+  // Refresh catalog from the running bridge if the app already sent a newer one
+  const liveCat = await fetch(`${base}/methods`).then((r) => r.json()).catch(() => null);
+  if (liveCat && Array.isArray(liveCat.methods) && liveCat.methods.length) catalog = liveCat;
   log(`using the bridge already running on ${base}`);
-  const call = async (method, params) => {
+  const call = async (method, params, opts) => {
     try {
-      const r = await fetch(`${base}/rpc`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ method, params }) });
+      const r = await fetch(`${base}/rpc`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: JSON.stringify({ method, params }),
+        signal: opts?.signal,
+      });
       return await r.json();
     } catch (e) {
+      if (e?.name === 'AbortError') return { error: { code: 'cancelled', message: 'Call was cancelled by the client.' } };
       return { error: { code: 'bridge_gone', message: `The bridge stopped: ${e.message}` } };
     }
   };
-  const events = async (fn) => {
-    for (;;) {
+  const events = async (fn, signal) => {
+    while (!signal?.aborted) {
       try {
-        const r = await fetch(`${base}/events`, { headers: { authorization: `Bearer ${token}` } });
+        const r = await fetch(`${base}/events`, { headers: { authorization: `Bearer ${token}` }, signal });
         const dec = new TextDecoder();
         let buf = '';
         for await (const chunk of r.body) {
+          if (signal?.aborted) break;
           buf += dec.decode(chunk, { stream: true });
           let i;
           while ((i = buf.indexOf('\n\n')) >= 0) {
@@ -471,12 +549,12 @@ async function connectBridge() {
           }
         }
       } catch {
-        /* reconnect */
+        if (signal?.aborted) return;
       }
       await new Promise((r) => setTimeout(r, 2000));
     }
   };
-  return { call, local: null, events };
+  return { call, cancel: () => false, local: null, events };
 }
 
 /* ------------------------------------------------------------------ */
@@ -485,12 +563,76 @@ async function connectBridge() {
 
 const MCP_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 
+/** Side-effecting methods that aren't marked `mutates: true` on the document itself. */
+const SIDE_EFFECT_METHODS = new Set([
+  'session.start',
+  'session.say',
+  'session.progress',
+  'session.done',
+  'session.setPage',
+  'session.pointAt',
+  'session.waitForUser',
+  'app.setPrefs',
+  'app.toast',
+  'app.runCommand',
+  'user.select',
+  'user.show',
+  'user.setPage',
+  'user.setFollow',
+  'doc.save',
+  'symbols.delete',
+  'symbols.importLibrary',
+  'versions.save',
+  'symbolEditor.open',
+  'symbolEditor.close',
+]);
+
+const DESTRUCTIVE_METHODS = new Set([
+  'doc.new',
+  'doc.load',
+  'items.delete',
+  'pages.delete',
+  'symbols.delete',
+  'versions.restore',
+  'wires.unsolder',
+  'wires.deletePart',
+]);
+
+const MCP_RESOURCES = [
+  { uri: 'nodal://doc/summary', name: 'Circuit Summary', description: 'Compact overview of the open circuit: pages, bounds, parts, wires, shapes and nets.', mimeType: 'application/json', method: 'doc.summary' },
+  { uri: 'nodal://doc/inspect', name: 'Layout & Pin Inspection', description: 'Full spatial & electrical inspection: bounds, user viewport & selection, all parts with pin coordinates, layout issues, and ERC.', mimeType: 'application/json', method: 'doc.inspect' },
+  { uri: 'nodal://doc/nets', name: 'Electrical Nets', description: 'All computed electrical nets with connected pins and labels.', mimeType: 'application/json', method: 'nets.list' },
+  { uri: 'nodal://doc/check', name: 'Electrical Rules Check (ERC)', description: 'Current ERC errors and warnings on the open circuit.', mimeType: 'application/json', method: 'check.run' },
+  { uri: 'nodal://app/state', name: 'App & User State', description: 'What the human is looking at: page, selection, tool, viewport, theme, and read-only state.', mimeType: 'application/json', method: 'app.state' },
+  { uri: 'nodal://session/status', name: 'Agent Session Status', description: 'Current AI agent session, guard mode, working page, and writable status.', mimeType: 'application/json', method: 'session.status' },
+];
+
+function toolAnnotations(m) {
+  const readOnly = !m.mutates && !SIDE_EFFECT_METHODS.has(m.name);
+  const destructive = DESTRUCTIVE_METHODS.has(m.name);
+  return {
+    readOnlyHint: readOnly,
+    destructiveHint: destructive,
+    idempotentHint: readOnly || m.name === 'items.lock' || m.name === 'items.hide' || m.name === 'session.setPage' || m.name === 'user.setPage' || m.name === 'user.setFollow',
+    openWorldHint: false,
+  };
+}
+
 function mcpTools() {
-  return catalog.methods.map((m) => ({
-    name: toolName(m.name),
-    description: `${m.summary}${m.mutates ? ' (edits the circuit)' : ''}`,
-    inputSchema: methodSchema(m),
-  }));
+  return [
+    {
+      name: 'bridge_status',
+      description: 'Checks whether a Nodal window is connected to the local agent bridge right now (returns immediately without waiting).',
+      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    ...catalog.methods.map((m) => ({
+      name: toolName(m.name),
+      description: `${m.summary}${m.mutates ? ' (edits the circuit)' : ''}`,
+      inputSchema: methodSchema(m),
+      annotations: toolAnnotations(m),
+    })),
+  ];
 }
 
 /** An MCP tool result from a call result: JSON text, plus the picture for screenshots / PNG exports. */
@@ -507,18 +649,49 @@ export function toolResult(res) {
 
 async function runMcp() {
   let bridge = await connectBridge();
-  const register = (b) => (b.local ? (b.local.local++, b.local.tellClients()) : b.events(() => {})); // counts this agent at the bridge
+  let eventsAbort = new AbortController();
+  const register = (b) => {
+    eventsAbort.abort();
+    eventsAbort = new AbortController();
+    if (b.local) {
+      b.local.local++;
+      b.local.tellClients();
+    } else {
+      b.events(() => {}, eventsAbort.signal); // counts this agent at the bridge
+    }
+  };
   register(bridge);
+  const inflight = new Map(); // mcpRequestId -> { cancel: () => void }
   // the process that ran the bridge may go away: take it over and try again
-  const call = async (m, p) => {
-    const res = await bridge.call(m, p);
-    if (res.error?.code !== 'bridge_gone') return res;
-    bridge = await connectBridge();
-    register(bridge);
-    return bridge.call(m, p);
+  const call = async (m, p, reqId) => {
+    const ac = new AbortController();
+    let bridgeCallId = null;
+    if (reqId !== undefined) {
+      inflight.set(reqId, {
+        cancel: () => {
+          ac.abort();
+          if (bridgeCallId !== null) bridge.cancel(bridgeCallId);
+        },
+      });
+    }
+    try {
+      const opts = { signal: ac.signal, onCallId: (cid) => (bridgeCallId = cid) };
+      const res = await bridge.call(m, p, opts);
+      if (res.error?.code !== 'bridge_gone' || ac.signal.aborted) return res;
+      bridge = await connectBridge();
+      register(bridge);
+      bridgeCallId = null;
+      return await bridge.call(m, p, opts);
+    } finally {
+      if (reqId !== undefined) inflight.delete(reqId);
+    }
   };
   const out = (msg) => process.stdout.write(`${JSON.stringify(msg)}\n`);
-  const byTool = new Map(catalog.methods.map((m) => [toolName(m.name), m.name]));
+  const resolveMethod = (name) => {
+    if (name === 'bridge_status') return 'bridge.status';
+    const hit = catalog.methods.find((m) => toolName(m.name) === name);
+    return hit?.name;
+  };
   const rl = createInterface({ input: process.stdin });
   rl.on('line', async (line) => {
     if (!line.trim()) return;
@@ -536,35 +709,50 @@ async function runMcp() {
         const want = params?.protocolVersion;
         reply({
           protocolVersion: MCP_VERSIONS.includes(want) ? want : MCP_VERSIONS[0],
-          capabilities: { tools: { listChanged: false } },
+          capabilities: { tools: { listChanged: false }, resources: { listChanged: false } },
           serverInfo: { name: 'nodal', version: VERSION },
           instructions: catalog.guide,
         });
         return;
       }
       case 'notifications/initialized':
-      case 'notifications/cancelled':
         return;
+      case 'notifications/cancelled': {
+        const target = params?.requestId;
+        if (target !== undefined) inflight.get(target)?.cancel();
+        return;
+      }
       case 'ping':
         return reply({});
       case 'tools/list':
         return reply({ tools: mcpTools() });
       case 'tools/call': {
         const name = params?.name;
-        const m = byTool.get(name);
+        const m = resolveMethod(name);
         if (!m) return reply({ content: [{ type: 'text', text: `Unknown tool ${name}` }], isError: true });
-        const res = await call(m, params?.arguments ?? {});
+        const res = await call(m, params?.arguments ?? {}, id);
         return reply(toolResult(res));
       }
       case 'resources/list':
-        return reply({ resources: [] });
+        return reply({ resources: MCP_RESOURCES.map(({ uri, name, description, mimeType }) => ({ uri, name, description, mimeType })) });
+      case 'resources/read': {
+        const uri = params?.uri;
+        const spec = MCP_RESOURCES.find((r) => r.uri === uri);
+        if (!spec) return fail(-32602, `Unknown resource: ${uri}`);
+        const res = await call(spec.method, {}, id);
+        if (res.error) return fail(-32000, `${res.error.code}: ${res.error.message}`);
+        return reply({ contents: [{ uri: spec.uri, mimeType: spec.mimeType, text: JSON.stringify(res.result, null, 1) }] });
+      }
       case 'prompts/list':
         return reply({ prompts: [] });
       default:
         if (id !== undefined) fail(-32601, `Method not found: ${method}`);
     }
   });
-  rl.on('close', () => process.exit(0));
+  rl.on('close', () => {
+    eventsAbort.abort();
+    process.exit(0);
+  });
 }
 
 /* ------------------------------------------------------------------ */

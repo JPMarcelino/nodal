@@ -94,4 +94,46 @@ describe('agent bridge', () => {
     await until(() => a.got.some((m) => m.type === 'cancel' && m.id === call?.id));
     a.ws.close();
   });
+
+  it('exposes MCP tool annotations, bridge_status, and resources over stdio', async () => {
+    const mcp = spawn(process.execPath, [BRIDGE, 'mcp', '--port', String(PORT)], {
+      env: { ...process.env, NODAL_AGENT_HOME: home },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    const replies = [];
+    let buf = '';
+    mcp.stdout.on('data', (chunk) => {
+      buf += chunk.toString('utf8');
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i).trim();
+        buf = buf.slice(i + 1);
+        if (line) replies.push(JSON.parse(line));
+      }
+    });
+    const send = (msg) => mcp.stdin.write(`${JSON.stringify(msg)}\n`);
+    try {
+      send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } });
+      await until(() => replies.some((r) => r.id === 1));
+      const init = replies.find((r) => r.id === 1);
+      expect(init.result.capabilities.resources).toBeDefined();
+
+      send({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
+      await until(() => replies.some((r) => r.id === 2));
+      const tools = replies.find((r) => r.id === 2).result.tools;
+      const statusTool = tools.find((t) => t.name === 'bridge_status');
+      const inspectTool = tools.find((t) => t.name === 'doc_inspect');
+      const deleteTool = tools.find((t) => t.name === 'items_delete');
+      expect(statusTool?.annotations?.readOnlyHint).toBe(true);
+      expect(inspectTool?.annotations?.readOnlyHint).toBe(true);
+      expect(deleteTool?.annotations?.destructiveHint).toBe(true);
+
+      send({ jsonrpc: '2.0', id: 3, method: 'resources/list' });
+      await until(() => replies.some((r) => r.id === 3));
+      const resources = replies.find((r) => r.id === 3).result.resources;
+      expect(resources.some((r) => r.uri === 'nodal://doc/inspect')).toBe(true);
+    } finally {
+      mcp.kill();
+    }
+  });
 });

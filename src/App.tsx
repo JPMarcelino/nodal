@@ -122,7 +122,12 @@ export function App() {
   }, []);
 
   return (
-    <div className="app" onContextMenu={(e) => e.preventDefault()}>
+    <div className="app" onContextMenu={(e) => {
+        // text fields keep the browser's menu (copy, paste, spellcheck)
+        const t = e.target as HTMLElement;
+        if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable) return;
+        e.preventDefault();
+      }}>
       <TopBar />
       <div className="workspace" style={{ '--lw': `${leftW}px`, '--rw': `${rightW}px` } as CSSProperties}>
         {left && <LeftPanel />}

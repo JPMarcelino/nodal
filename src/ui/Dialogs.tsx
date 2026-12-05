@@ -38,6 +38,14 @@ import { VideoDialog } from './VideoDialog';
 import { placeHere } from './dragState';
 import { matchRanges, matchScore, pushRecent, queryWords } from './paletteSearch';
 
+/** The first key bound to a command, in this platform's spelling. */
+const keyOf = (id: string) => prettyKey(keysFor(id)[0] ?? '');
+/** The platform's primary modifier: Ctrl, or ⌘ on a Mac. */
+const MOD = prettyKey('Mod');
+
+/** Set while a shortcut is being recorded: Esc and Tab then belong to the recorder, not the modal. */
+let recordingKey = false;
+
 export function Modal({
   title,
   onClose,
@@ -63,6 +71,7 @@ export function Modal({
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
+      if (recordingKey) return;
       // Tab cycles inside the dialog rather than wandering off to the app behind it
       if (e.key === 'Tab' && box.current) {
         const all = [...box.current.querySelectorAll<HTMLElement>('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')].filter(
@@ -430,9 +439,11 @@ export function ShortcutsDialog({ editable = false }: { editable?: boolean }) {
   const [recording, setRecording] = useState<string | null>(null);
   useEffect(() => {
     if (!recording) return;
+    recordingKey = true;
     const onKey = (e: KeyboardEvent) => {
       e.preventDefault();
       e.stopPropagation();
+      e.stopImmediatePropagation();
       if (['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) return;
       if (e.key === 'Escape') return setRecording(null);
       const combo = eventToCombo(e);
@@ -440,10 +451,14 @@ export function ShortcutsDialog({ editable = false }: { editable?: boolean }) {
       const next = { ...activeKeymap(), [recording]: [combo] };
       for (const c of conflicts) next[c.id] = keysFor(c.id).filter((k) => k !== combo);
       setActiveKeymap(next);
+      if (conflicts.length) toast(`Reassigned ${prettyKey(combo)} from ${conflicts.map((c) => c.label).join(', ')}`);
       setRecording(null);
     };
     window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
+    return () => {
+      recordingKey = false;
+      window.removeEventListener('keydown', onKey, true);
+    };
   }, [recording]);
   const cats = [...new Set(COMMANDS.map((c) => c.category))];
   const query = q.toLowerCase();
@@ -516,7 +531,7 @@ export function ShortcutsDialog({ editable = false }: { editable?: boolean }) {
             <h3>Mouse & wiring</h3>
             {[
               ['Pan', 'Space + drag · middle mouse · scroll'],
-              ['Zoom', 'Ctrl + scroll · pinch'],
+              ['Zoom', `${MOD} + scroll · pinch`],
               ['Draw a wire', 'Drag from any pin, or W then click'],
               ['Branch from a wire', 'Alt + drag on a wire, or start a wire on it'],
               ['Wire bend direction', 'Follows the way you first move the pointer off the last point; Space or / flips it (Cadence keys: right click)'],
@@ -534,8 +549,8 @@ export function ShortcutsDialog({ editable = false }: { editable?: boolean }) {
               ['Reconnect wire end', 'Select it, then drag an end handle'],
               ['Switch hop side', 'Rest the pointer on a crossing and reorder the wires there'],
               ['Alt move', 'Shift+M: only the selection moves; wires to it are left behind, unsoldered'],
-              ['Export selection', 'Ctrl+Alt+E exports the selected items as PNG'],
-              ['Export an area', 'Ctrl+Alt+A, then drag a rectangle on the canvas'],
+              ['Export selection', `${keyOf('file.exportSelection')} exports the selected items as PNG`],
+              ['Export an area', `${keyOf('file.exportArea')}, then drag a rectangle on the canvas`],
               ['Box select', 'Drag right → fully inside · drag left ← touching'],
               ['Constrain move', 'Shift while dragging'],
               ['Enter a group', 'Double-click a grouped item'],
@@ -651,7 +666,7 @@ export function SettingsDialog() {
                 value={prefs.wheel}
                 options={[
                   { value: 'zoom', label: 'Zooms' },
-                  { value: 'pan', label: 'Pans (Ctrl zooms)' },
+                  { value: 'pan', label: `Pans (${MOD} zooms)` },
                 ]}
                 onChange={(wheel) => setPrefs({ wheel })}
               />
@@ -1057,7 +1072,7 @@ export function ShareDialog() {
           </>
         ) : (
           <>
-            <div className="empty-note">You haven't saved any symbols yet. Draw one with the symbol editor (Ctrl+Shift+N), then share it here — or bring in someone else's library.</div>
+            <div className="empty-note">You haven't saved any symbols yet. Draw one with the symbol editor ({keyOf('symbols.new')}), then share it here — or bring in someone else's library.</div>
             <div className="btn-row wrap">
               <button className="secondary-btn" onClick={pasteLibraryFromClipboard}>
                 <ClipboardPaste size={14} /> Paste & import

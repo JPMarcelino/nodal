@@ -42,9 +42,41 @@ function useDismiss(open: boolean, close: () => void, ref: React.RefObject<HTMLE
     const away = (e: PointerEvent) => {
       if (!ref.current?.contains(e.target as Node)) close();
     };
+    // Esc closes only the popover: the canvas keeps its selection and tool
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+    };
     window.addEventListener('pointerdown', away, true);
-    return () => window.removeEventListener('pointerdown', away, true);
+    window.addEventListener('keydown', esc, true);
+    return () => {
+      window.removeEventListener('pointerdown', away, true);
+      window.removeEventListener('keydown', esc, true);
+    };
   }, [open, close, ref]);
+}
+
+/**
+ * Keeps a just-opened palette on screen: it flips above its anchor when the
+ * bottom would clip, and slides sideways (via --qe-dx) at the left/right edges.
+ */
+function usePaletteFit(open: boolean) {
+  const pal = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = pal.current;
+    if (!open || !el) return;
+    const m = 8;
+    el.classList.remove('above');
+    el.style.removeProperty('--qe-dx');
+    const r = el.getBoundingClientRect();
+    const anchor = el.parentElement?.getBoundingClientRect();
+    if (anchor && r.bottom > window.innerHeight - m && anchor.top - 7 - r.height >= m) el.classList.add('above');
+    const dx = r.left < m ? m - r.left : r.right > window.innerWidth - m ? window.innerWidth - m - r.right : 0;
+    if (dx) el.style.setProperty('--qe-dx', `${dx}px`);
+  }, [open]);
+  return pal;
 }
 
 /**
@@ -69,6 +101,7 @@ export function QuickColor({
   const shown = value || fallback || '';
   // close when clicking anywhere outside this control (its palette included)
   useDismiss(open, () => setOpen(false), ref);
+  const pal = usePaletteFit(open);
   return (
     <span className="qe-colour" ref={ref}>
       <button
@@ -83,7 +116,7 @@ export function QuickColor({
         {kind === 'text' && <span className="qe-dot-a">A</span>}
       </button>
       {open && (
-        <div className="qe-palette" role="listbox" aria-label={`${title} palette`}>
+        <div className="qe-palette" ref={pal} role="listbox" aria-label={`${title} palette`}>
           <button
             type="button"
             className="qe-pal none"
@@ -180,6 +213,7 @@ export function QuickDash({ value, onChange, noun = 'Line' }: { value: Dash; onC
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLSpanElement>(null);
   useDismiss(open, () => setOpen(false), ref);
+  const pal = usePaletteFit(open);
   const label = DASH_OPTIONS.find((o) => o.value === value)?.label ?? 'Solid';
   return (
     <span className="qe-colour" ref={ref}>
@@ -194,7 +228,7 @@ export function QuickDash({ value, onChange, noun = 'Line' }: { value: Dash; onC
         <DashLine dash={value} />
       </button>
       {open && (
-        <div className="qe-palette qe-dash-menu" role="listbox" aria-label={`${noun} style`}>
+        <div className="qe-palette qe-dash-menu" ref={pal} role="listbox" aria-label={`${noun} style`}>
           {DASH_OPTIONS.map((o) => (
             <button
               key={o.value}

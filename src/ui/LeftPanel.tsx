@@ -1,7 +1,7 @@
 import { Boxes, ChevronDown, ChevronRight, Eye, EyeOff, Filter, History, Lock, LockOpen, Pencil, Plus, Search, Star, Trash2, X } from 'lucide-react';
 import { openSymbolEditor } from '../store/symbolSession';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useFold } from './controls';
+import { shortcutHint, useFold } from './controls';
 import { keysFor, prettyKey } from '../store/commands';
 import { drawOrderCached } from '../model/doc';
 import { computeNets } from '../model/netlist';
@@ -47,7 +47,12 @@ export function Tile({ def }: { def: SymbolDef }) {
   // a pinned picker also closes on Esc
   useEffect(() => {
     if (!pop?.pinned) return;
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setPop(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      setPop(null);
+    };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   }, [pop?.pinned]);
@@ -352,7 +357,7 @@ function Library() {
               <div className="lib-cat-head static">
                 <span>My symbols</span>
                 <span className="count">{mine.length}</span>
-                <button className="mini-btn" onClick={() => openSymbolEditor()} title="Create a new symbol (Ctrl+Shift+N)">
+                <button className="mini-btn" onClick={() => openSymbolEditor()} title={`Create a new symbol${shortcutHint('symbols.new')}`}>
                   <Plus size={12} /> New
                 </button>
               </div>

@@ -43,8 +43,13 @@
   background: #3ddc97;
 }
 
-.agent-panel[data-state='waiting'] .agent-dot {
+.agent-panel[data-state='waiting'] .agent-dot,
+.agent-panel[data-state='standby'] .agent-dot {
   background: var(--warn);
+}
+
+.agent-panel[data-state='working'] {
+  box-shadow: var(--shadow), 0 0 0 1px color-mix(in srgb, var(--agent) 28%, transparent);
 }
 
 @keyframes agent-pulse {
@@ -67,6 +72,9 @@
   color: var(--text-dim);
   font-size: 11.5px;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 155px;
 }
 
 .agent-icon {
@@ -89,6 +97,8 @@
 .agent-bar {
   height: 3px;
   background: var(--panel-3);
+  overflow: hidden;
+  position: relative;
 }
 
 .agent-bar span {
@@ -96,6 +106,44 @@
   height: 100%;
   background: var(--agent);
   transition: width 0.3s ease;
+}
+
+.agent-bar.indeterminate span {
+  width: 38%;
+  animation: agent-indeterminate 1.4s ease-in-out infinite;
+}
+
+@keyframes agent-indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(360%);
+  }
+}
+
+.agent-collapsed-status {
+  padding: 4px 10px 7px;
+  font-size: 11.5px;
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.agent-standby {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  border-radius: 7px;
+  background: var(--panel-2);
+}
+
+.agent-standby p {
+  margin: 0;
+  color: var(--text-dim);
+  line-height: 1.4;
 }
 
 .agent-body {
@@ -176,9 +224,53 @@
   line-height: 1.4;
 }
 
+.agent-goal-title {
+  font-weight: 500;
+}
+
 .agent-now {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   color: var(--text-dim);
-  margin-top: 2px;
+  margin-top: 3px;
+  font-size: 11.5px;
+}
+
+.agent-now-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--agent);
+  flex: none;
+  animation: agent-pulse 1.1s ease-in-out infinite;
+}
+
+.agent-log-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--text-faint);
+  padding: 0 2px;
+}
+
+.agent-seg.compact button {
+  padding: 1px 7px;
+  font-size: 11px;
+}
+
+.agent-count {
+  margin-left: auto;
+  flex: none;
+  font-size: 10.5px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--agent) 18%, transparent);
+  color: var(--agent);
+  font-variant-numeric: tabular-nums;
+  align-self: flex-start;
+  margin-top: 1px;
 }
 
 .agent-elsewhere {
@@ -388,25 +480,40 @@
 }
 
 .agent-cursor {
-  transition: transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1);
+  transition: transform 0.36s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.agent-cursor-mark {
-  fill: var(--agent);
-  stroke: #fff;
+.agent-cursor-halo {
+  fill: color-mix(in srgb, var(--agent) 18%, transparent);
+  stroke: color-mix(in srgb, var(--agent) 55%, transparent);
   stroke-width: 1.2;
-  animation: agent-spin 2.4s linear infinite;
+  animation: agent-halo 1.8s ease-in-out infinite;
   transform-origin: 0 0;
 }
 
-@keyframes agent-spin {
-  to {
-    transform: rotate(90deg);
+@keyframes agent-halo {
+  0%,
+  100% {
+    opacity: 0.75;
+    transform: scale(0.88);
   }
+  50% {
+    opacity: 0.2;
+    transform: scale(1.28);
+  }
+}
+
+.agent-cursor-pointer {
+  fill: var(--agent);
+  stroke: #fff;
+  stroke-width: 1.3;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 1.5px 3px rgba(0, 0, 0, 0.35));
 }
 
 .agent-cursor-tag {
   fill: var(--agent);
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.28));
 }
 
 .agent-cursor text {
@@ -414,10 +521,43 @@
   font-family: inherit;
 }
 
+.agent-action-chip rect {
+  fill: var(--panel);
+  stroke: color-mix(in srgb, var(--agent) 65%, var(--border-strong));
+  stroke-width: 1;
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.22));
+}
+
+.agent-action-chip.live rect {
+  stroke: var(--agent);
+}
+
+.agent-action-chip text {
+  fill: var(--text) !important;
+  font-weight: 500;
+}
+
+.agent-trail {
+  stroke: var(--agent);
+  stroke-linecap: round;
+  fill: none;
+  animation: agent-trail-fade 0.95s ease-out forwards;
+}
+
+@keyframes agent-trail-fade {
+  0% {
+    opacity: 0.65;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
 .agent-bubble rect {
   fill: var(--panel);
   stroke: var(--agent);
   stroke-width: 1;
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.25));
 }
 
 .agent-bubble text {
@@ -433,10 +573,45 @@
   stroke: #3ddc97;
 }
 
-.agent-flash rect {
-  fill: color-mix(in srgb, var(--agent) 12%, transparent);
+.agent-flash-added {
+  fill: color-mix(in srgb, #3ddc97 14%, transparent);
+  stroke: #3ddc97;
+  animation: agent-flash 1.8s ease-out forwards;
+}
+
+.agent-flash-mod {
+  fill: color-mix(in srgb, var(--agent) 13%, transparent);
   stroke: var(--agent);
-  animation: agent-flash 1.6s ease-out forwards;
+  animation: agent-flash 1.8s ease-out forwards;
+}
+
+.agent-flash-inspect {
+  fill: color-mix(in srgb, var(--agent) 8%, transparent);
+  stroke: var(--agent);
+  stroke-dasharray: 4 3;
+  animation: agent-flash 1.8s ease-out forwards;
+}
+
+.agent-flash-wire .agent-wire-glow {
+  fill: none;
+  stroke: color-mix(in srgb, var(--agent) 32%, transparent);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  animation: agent-flash 1.8s ease-out forwards;
+}
+
+.agent-flash-wire .agent-wire-core {
+  fill: none;
+  stroke: var(--agent);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  animation: agent-flash 1.8s ease-out forwards, agent-wire-flow 0.7s linear infinite;
+}
+
+@keyframes agent-wire-flow {
+  to {
+    stroke-dashoffset: -28;
+  }
 }
 
 @keyframes agent-flash {
@@ -448,15 +623,40 @@
   }
 }
 
-.agent-owned > rect {
+.agent-scan-fill {
+  fill: color-mix(in srgb, var(--agent) 7%, transparent);
+  animation: agent-scan-fade 1.5s ease-out forwards;
+}
+
+.agent-scan-corners {
   fill: none;
   stroke: var(--agent);
-  opacity: 0.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  animation: agent-scan-fade 1.5s ease-out forwards;
+}
+
+@keyframes agent-scan-fade {
+  0% {
+    opacity: 0.95;
+  }
+  30% {
+    opacity: 0.7;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.agent-owned-box {
+  fill: color-mix(in srgb, var(--agent) 4%, transparent);
+  stroke: var(--agent);
+  opacity: 0.65;
 }
 
 .agent-owned-tag {
   fill: var(--agent);
-  opacity: 0.85;
+  opacity: 0.9;
 }
 
 .agent-owned text {
@@ -466,7 +666,10 @@
 
 @media (prefers-reduced-motion: reduce) {
   .agent-cursor,
-  .agent-cursor-mark,
+  .agent-cursor-halo,
+  .agent-bar.indeterminate span,
+  .agent-now-dot,
+  .agent-flash-wire .agent-wire-core,
   .agent-panel[data-state='working'] .agent-dot {
     transition: none;
     animation: none;

@@ -24,9 +24,10 @@ export { isLoopbackAgentUrl };
 let ws: WebSocket | null = null;
 let retry: ReturnType<typeof setTimeout> | undefined;
 let backoff = 1000;
+let standingBy = false;
 /** Calls run one after another, in the order they came. */
 let queue: Promise<void> = Promise.resolve();
-/** Calls the bridge gave up on (timed out) before they started: skipped, not run late. */
+/** Calls the bridge gave up on (timed out or cancelled by MCP) before they started: skipped, not run late. */
 const cancelled = new Set<unknown>();
 
 function send(msg: unknown) {
@@ -52,9 +53,19 @@ function connect() {
   sock.onopen = () => {
     if (ws !== sock) return;
     backoff = 1000;
-    setAgent({ connected: true, linkError: null });
+    standingBy = false;
+    setAgent({ connected: true, standby: false, linkError: null });
     const doc = sharedDoc();
-    send({ type: 'hello', role: 'app', app: 'nodal', version: typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : 'dev', catalogVersion: catalog.version, methods: catalog.methods.length, doc: { id: doc.id ?? null, name: doc.name } });
+    send({
+      type: 'hello',
+      role: 'app',
+      app: 'nodal',
+      version: typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : 'dev',
+      catalogVersion: catalog.version,
+      methods: catalog.methods.length,
+      catalog,
+      doc: { id: doc.id ?? null, name: doc.name },
+    });
     logAgent({ kind: 'system', text: 'Connected to the agent bridge' });
   };
   sock.onmessage = (ev) => {
@@ -67,11 +78,16 @@ function connect() {
     }
     if (msg.type === 'call' && typeof msg.method === 'string') {
       const { id, method, params } = msg;
-      queue = queue.then(async () => {
-        if (cancelled.delete(id)) return;
-        const res = await runCall(method, params ?? {});
-        send({ type: 'result', id, ...res });
-      });
+      queue = queue
+        .then(async () => {
+          if (cancelled.delete(id)) return;
+          const res = await runCall(method, params ?? {});
+          send({ type: 'result', id, ...res });
+        })
+        .catch((e) => {
+          console.error('[agent] queue error', e);
+          send({ type: 'result', id, error: { code: 'internal', message: (e as Error)?.message ?? String(e) } });
+        });
     } else if (msg.type === 'cancel') {
       cancelled.add(msg.id);
       // ids of calls that already finished would otherwise pile up
@@ -79,7 +95,9 @@ function connect() {
     } else if (msg.type === 'clients') {
       setAgent({ clients: msg.count ?? 0 });
     } else if (msg.type === 'standby') {
-      setAgent({ linkError: 'Another Nodal window has the agent link' });
+      // Another Nodal window took over the bridge — stay in standby instead of ping-pong reconnecting.
+      standingBy = true;
+      setAgent({ standby: true, linkError: 'Another Nodal window has the agent link' });
     }
   };
   sock.onerror = () => {
@@ -92,8 +110,8 @@ function connect() {
     const was = A().connected;
     ws = null;
     setAgent({ connected: false });
-    if (was) logAgent({ kind: 'system', text: 'Agent bridge disconnected' });
-    schedule();
+    if (was) logAgent({ kind: 'system', text: standingBy ? 'Agent link moved to another window' : 'Agent bridge disconnected' });
+    if (!standingBy) schedule();
   };
 }
 
@@ -114,10 +132,22 @@ function disconnect() {
 
 /** Turns the agent link on or off (remembered across visits). */
 export function setAgentLink(on: boolean, url?: string) {
+  standingBy = false;
   if (url) setAgent({ url });
-  setAgent({ enabled: on, linkError: null });
+  setAgent({ enabled: on, standby: false, linkError: null });
   disconnect();
   if (on) {
+    backoff = 1000;
+    connect();
+  }
+}
+
+/** Reclaims the bridge link from standby (e.g. when another Nodal window took it). */
+export function takeOverAgentLink() {
+  standingBy = false;
+  setAgent({ standby: false, linkError: null });
+  disconnect();
+  if (A().enabled) {
     backoff = 1000;
     connect();
   }

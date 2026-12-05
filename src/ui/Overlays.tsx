@@ -77,12 +77,18 @@ function GridSizeMenu({ grid, disabled }: { grid: number; disabled: boolean }) {
       (document.activeElement as HTMLElement | null)?.blur();
       setOpen(false);
     };
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    // capture phase: Esc closes only this menu, the canvas never sees it
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      setOpen(false);
+    };
     window.addEventListener('pointerdown', close);
-    window.addEventListener('keydown', esc);
+    window.addEventListener('keydown', esc, true);
     return () => {
       window.removeEventListener('pointerdown', close);
-      window.removeEventListener('keydown', esc);
+      window.removeEventListener('keydown', esc, true);
     };
   }, [open]);
   // the View menu, context menu and command palette open it from anywhere

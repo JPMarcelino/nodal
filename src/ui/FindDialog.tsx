@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Search, Spline, Tag, Type, X } from 'lucide-react';
+import { Minus, Search, Spline, Tag, Type, X } from 'lucide-react';
 import { SymbolPreview } from '../canvas/SymbolGraphic';
 import type { SymbolDef } from '../model/types';
 import { matchRanges, queryWords } from './paletteSearch';
@@ -25,7 +25,7 @@ interface Hit {
 const KIND_ICON: Record<Exclude<Hit['kind'], 'Part'>, ReactNode> = {
   Label: <Tag size={14} />,
   Net: <Spline size={14} />,
-  Wire: <Tag size={14} />,
+  Wire: <Minus size={14} />,
   Text: <Type size={14} />,
 };
 

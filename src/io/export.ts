@@ -35,6 +35,8 @@ export interface SvgOptions {
   opaqueSymbols?: boolean;
   /** Name in the file's <title>; the page's own name by default. */
   title?: string;
+  /** Optional raw SVG overlay markup rendered on top of the scene (e.g. agent vision grid/annotations). */
+  overlay?: string;
 }
 
 /** Builds a document reduced to a rectangular window; wires running out of it are split and cut. */
@@ -174,7 +176,7 @@ export function exportSvg(doc: CircuitDoc, opts: SvgOptions): { svg: string; bou
 <title>${escapeXml(title)}</title>
 <style>${css}</style>
 ${opts.background ? `<rect x="${box.x}" y="${box.y}" width="${box.w}" height="${box.h}" fill="${escapeXml(d.settings.background || palette.bg)}"/>` : ''}
-<g>${plainColours(inner.replace(/var\(--sym-bg\)/g, () => escapeXml(scenePalette.symBg)), page.ink)}</g>
+<g>${plainColours(inner.replace(/var\(--sym-bg\)/g, () => escapeXml(scenePalette.symBg)), page.ink)}</g>${opts.overlay ? `\n${opts.overlay}` : ''}
 </svg>`;
   return { svg, bounds: box };
 }

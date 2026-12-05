@@ -103,6 +103,8 @@ export function NumberInput({
 }) {
   const fmt = (n: number) => String(+n.toFixed(2));
   const [v, setV] = useState(fmt(value));
+  // Esc reverts the draft; the blur it triggers must not commit anything
+  const cancelled = useRef(false);
   useEffect(() => setV(fmt(value)), [value]);
   const commit = (raw = v) => {
     // untouched: keep the exact value (the box only shows it to two decimals)
@@ -121,9 +123,15 @@ export function NumberInput({
         value={v}
         inputMode="decimal"
         onChange={(e) => setV(e.target.value)}
-        onBlur={() => commit()}
+        onFocus={() => (cancelled.current = false)}
+        onBlur={() => !cancelled.current && commit()}
         onKeyDown={(e) => {
           if (e.key === 'Enter') commit();
+          if (e.key === 'Escape') {
+            cancelled.current = true;
+            setV(fmt(value));
+            (e.target as HTMLElement).blur();
+          }
           if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
             e.preventDefault();
             const base = parseFloat(v);
@@ -238,8 +246,19 @@ export function ColorInput({
       const t = e.target as Node;
       if (!ref.current?.contains(t) && !popRef.current?.contains(t)) setOpen(false);
     };
+    // Esc closes only the palette, not whatever the canvas would do with it
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      setOpen(false);
+    };
     window.addEventListener('pointerdown', away, true);
-    return () => window.removeEventListener('pointerdown', away, true);
+    window.addEventListener('keydown', esc, true);
+    return () => {
+      window.removeEventListener('pointerdown', away, true);
+      window.removeEventListener('keydown', esc, true);
+    };
   }, [open]);
   // the popover is portalled so panels can't clip it; keep it inside the viewport,
   // flipping above the field when there's no room below
@@ -300,6 +319,7 @@ export function ColorInput({
               <button
                 className={isNone ? 'swatch none picked' : 'swatch none'}
                 title={noneTitle}
+                aria-label={noneTitle}
                 onClick={() => {
                   onChange('');
                   setOpen(false);
@@ -312,6 +332,7 @@ export function ColorInput({
                 className={!mixed && value.toLowerCase() === c ? 'swatch picked' : 'swatch'}
                 style={{ background: swatchBg(c) }}
                 title={swatchTitle(c)}
+                aria-label={swatchTitle(c)}
                 onClick={() => {
                   onChange(c);
                   setOpen(false);

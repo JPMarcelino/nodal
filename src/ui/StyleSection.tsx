@@ -7,6 +7,7 @@ import type { Dash, Item, ShapeItem } from '../model/types';
 import { S, mutate, toast, useViewDoc, vdoc } from '../store/store';
 import type { ReactNode } from 'react';
 import { ColorInput, More, NumberInput, Section, Segmented, Slider, Toggle, type MenuItem } from './controls';
+import { keysFor, prettyKey } from '../store/commands';
 
 /** Style copied with "Copy style", ready to paste onto other items. */
 let copied: Partial<Look> | null = null;
@@ -217,8 +218,8 @@ export function StyleSection({ ids, title = 'Style', extras = {}, noText }: { id
   // a line is the stroke itself; an outline goes round a closed shape
   const noun = strokeNounOf(items);
   const copyPaste: MenuItem[] = [
-    { label: 'Copy style', hint: 'Ctrl+Alt+Shift+C', onClick: copyStyle },
-    { label: 'Paste style', hint: 'Ctrl+Alt+Shift+V', onClick: pasteStyle, disabled: !copied },
+    { label: 'Copy style', hint: prettyKey(keysFor('edit.copyStyle')[0] ?? ''), onClick: copyStyle },
+    { label: 'Paste style', hint: prettyKey(keysFor('edit.pasteStyle')[0] ?? ''), onClick: pasteStyle, disabled: !copied },
     ...(extras.menu ?? []),
   ];
   const grouped = keys.has('size') || keys.has('opacity') || keys.has('lineOpacity');

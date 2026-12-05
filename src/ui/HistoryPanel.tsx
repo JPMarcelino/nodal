@@ -8,6 +8,7 @@ import { defaultLabel, deleteVersion, listOtherCircuits, listVersions, onVersion
 import { countParts, diffDocs, type Version } from '../model/versions';
 import { sharedDoc, toast, useStore } from '../store/store';
 import { confirmDelete } from './Ask';
+import { shortcutHint } from './controls';
 
 const dayOf = (t: number) => new Date(t).toDateString();
 
@@ -167,7 +168,7 @@ export function HistoryPanel() {
         }}
       >
         <input className="input" data-focus="version-name" value={name} placeholder="Name this version…" onChange={(e) => setName(e.target.value)} />
-        <button className="primary-btn" type="submit" title="Save the circuit as it is now (Ctrl+Alt+V)">
+        <button className="primary-btn" type="submit" title={`Save the circuit as it is now${shortcutHint('file.saveVersion')}`}>
           <Bookmark size={14} /> Save
         </button>
       </form>

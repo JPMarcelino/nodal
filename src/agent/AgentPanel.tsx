@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { Bot, ChevronDown, ChevronUp, Copy, Eye, Lock, Undo2, X } from 'lucide-react';
+import { Bot, ChevronDown, ChevronUp, Copy, Crosshair, Eye, Lock, Radio, Undo2, X } from 'lucide-react';
 import { docPages, resolvePage } from '../model/pages';
 import { goToItems, select, setPage, sharedDoc, toast, useStore } from '../store/store';
 import { revealItems } from '../store/actions';
 import { answerQuestion } from './api';
-import { releaseAgent, setAgentLink } from './link';
+import { releaseAgent, setAgentLink, takeOverAgentLink } from './link';
 import { DEFAULT_AGENT_URL, setAgent, useAgent, type AgentLogEntry, type GuardMode } from './state';
-import { runCall } from './run';
+import { jumpToAgent, runCall } from './run';
 import { agentSetupPrompt, bridgeFileUrl, setupSteps } from './setup';
 import './agent.css';
 
@@ -29,9 +29,9 @@ function showEntry(e: AgentLogEntry) {
 
 /**
  * The AI agent panel: whether an agent is linked, what it is doing (goal,
- * progress, its messages and every call as it happens), a reply box for its
- * questions, and the user's controls: follow its work, guard it from your own
- * edits, mark it done, undo its last step, or cut the link.
+ * progress, live active call, its messages and every call as it happens), a
+ * reply box for its questions, and the user's controls: follow its work, guard
+ * it from your own edits, mark it done, undo its last step, or cut the link.
  */
 export function AgentPanel() {
   const a = useAgent();
@@ -40,22 +40,47 @@ export function AgentPanel() {
   const logRef = useRef<HTMLDivElement>(null);
   const [reply, setReply] = useState('');
   const [url, setUrl] = useState(a.url);
+  const [editsOnly, setEditsOnly] = useState(false);
+
+  useEffect(() => {
+    setUrl(a.url);
+  }, [a.url]);
+
+  const visibleLog = editsOnly ? a.log.filter((e) => e.kind !== 'call' || !!e.ids?.length) : a.log;
 
   useEffect(() => {
     const el = logRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [a.log.length, a.collapsed]);
+  }, [visibleLog.length, a.collapsed]);
 
   if (!a.enabled && a.status === 'idle') return null;
 
   const working = a.status === 'working';
-  const state = !a.connected ? (a.enabled ? 'waiting' : 'off') : working ? 'working' : a.status === 'done' ? 'done' : 'idle';
-  const stateLabel = { off: 'Link off', waiting: 'Waiting for the bridge', idle: a.clients ? 'Agent connected' : 'Bridge ready', working: 'Working', done: 'Done' }[state];
+  const state = !a.connected
+    ? a.standby
+      ? 'standby'
+      : a.enabled
+        ? 'waiting'
+        : 'off'
+    : working
+      ? 'working'
+      : a.status === 'done'
+        ? 'done'
+        : 'idle';
+  const stateLabel = {
+    off: 'Link off',
+    standby: 'In standby',
+    waiting: 'Waiting for bridge',
+    idle: a.clients ? 'Agent connected' : 'Bridge ready',
+    working: a.activeCall ? a.activeCall.label : 'Working',
+    done: 'Done',
+  }[state];
   const steps = setupSteps();
   const shared = sharedDoc();
   const agentPage = a.page && resolvePage(shared, a.page);
   const cursorPage = a.cursor?.page ?? agentPage;
   const elsewhere = working && cursorPage && cursorPage !== resolvePage(doc, userPage) ? docPages(shared).find((p) => p.id === cursorPage) : null;
+  const followPaused = working && a.follow && a.followPausedUntil > Date.now();
   const send = (text: string | null) => {
     answerQuestion(text);
     setReply('');
@@ -64,20 +89,27 @@ export function AgentPanel() {
   const undoStep = () => void runCall('history.undo');
 
   return (
-    <div className={`agent-panel${a.collapsed ? ' collapsed' : ''}`} style={{ '--agent': a.color } as React.CSSProperties} data-state={state}>
+    <div
+      className={`agent-panel${a.collapsed ? ' collapsed' : ''}${a.activeCall ? ' is-busy' : ''}`}
+      style={{ '--agent': a.color } as React.CSSProperties}
+      data-state={state}
+    >
       <div className="agent-head">
         <span className="agent-dot" />
         <Bot size={15} />
         <span className="agent-name" title={a.goal || undefined}>
           {a.connected && a.status !== 'idle' ? a.name : 'AI agent'}
         </span>
-        <span className="agent-state">{stateLabel}</span>
-        <button className="agent-icon" title={a.collapsed ? 'Expand' : 'Collapse'} onClick={() => setAgent({ collapsed: !a.collapsed })}>
+        <span className="agent-state" title={stateLabel}>
+          {stateLabel}
+        </span>
+        <button className="agent-icon" title={a.collapsed ? 'Expand' : 'Collapse'} aria-label={a.collapsed ? 'Expand agent panel' : 'Collapse agent panel'} onClick={() => setAgent({ collapsed: !a.collapsed })}>
           {a.collapsed ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
         </button>
         <button
           className="agent-icon"
           title="Turn the agent link off"
+          aria-label="Turn the agent link off"
           onClick={() => {
             releaseAgent();
             setAgentLink(false);
@@ -87,14 +119,25 @@ export function AgentPanel() {
           <X size={14} />
         </button>
       </div>
-      {a.progress?.fraction !== undefined && working && (
-        <div className="agent-bar">
-          <span style={{ width: `${Math.round(a.progress.fraction * 100)}%` }} />
+      {working && (
+        <div className={`agent-bar${a.progress?.fraction === undefined ? ' indeterminate' : ''}`}>
+          <span style={a.progress?.fraction !== undefined ? { width: `${Math.round(a.progress.fraction * 100)}%` } : undefined} />
         </div>
+      )}
+      {a.collapsed && working && (a.progress?.text || a.goal) && (
+        <div className="agent-collapsed-status">{a.activeCall?.label ?? a.progress?.text ?? a.goal}</div>
       )}
       {!a.collapsed && (
         <div className="agent-body">
-          {!a.connected && (
+          {!a.connected && a.standby && (
+            <div className="agent-standby">
+              <p>Another Nodal window currently owns the agent link.</p>
+              <button className="agent-btn primary" onClick={takeOverAgentLink}>
+                <Radio size={13} /> Take over link here
+              </button>
+            </div>
+          )}
+          {!a.connected && !a.standby && (
             <div className="agent-setup">
               <p>Agents reach Nodal through a small bridge program on this computer (Node.js 18+).</p>
               <ol className="agent-steps">
@@ -130,15 +173,25 @@ export function AgentPanel() {
               {a.linkError && <p className="agent-error">{a.linkError} — retrying…</p>}
             </div>
           )}
-          {(a.goal || a.progress?.text) && (
+          {(a.goal || a.progress?.text || a.activeCall) && (
             <div className="agent-goal">
-              {a.goal && <div>{a.goal}</div>}
-              {a.progress?.text && working && <div className="agent-now">{a.progress.text}</div>}
+              {a.goal && <div className="agent-goal-title">{a.goal}</div>}
+              {(a.activeCall?.label || (a.progress?.text && working)) && (
+                <div className="agent-now">
+                  <span className="agent-now-dot" />
+                  <span>{a.activeCall?.label ?? a.progress?.text}</span>
+                </div>
+              )}
             </div>
           )}
           {elsewhere && (
             <button className="agent-elsewhere" onClick={() => setPage(elsewhere.id)}>
               <Eye size={13} /> Working on page “{elsewhere.name}” — show it
+            </button>
+          )}
+          {followPaused && !elsewhere && (
+            <button className="agent-elsewhere" onClick={jumpToAgent}>
+              <Crosshair size={13} /> Follow paused while you pan — jump to {a.name}
             </button>
           )}
           {a.question && (
@@ -170,12 +223,31 @@ export function AgentPanel() {
               </form>
             </div>
           )}
+          {a.log.length > 0 && (
+            <div className="agent-log-head">
+              <span>Activity</span>
+              <div className="agent-seg compact">
+                <button className={!editsOnly ? 'on' : ''} onClick={() => setEditsOnly(false)}>
+                  All
+                </button>
+                <button className={editsOnly ? 'on' : ''} onClick={() => setEditsOnly(true)}>
+                  Edits
+                </button>
+              </div>
+            </div>
+          )}
           <div className="agent-log" ref={logRef}>
-            {!a.log.length && <div className="agent-empty">Nothing yet. What the agent does shows up here as it happens.</div>}
-            {a.log.map((e) => (
-              <div key={e.id} className={`agent-entry k-${e.kind}${e.tone ? ` t-${e.tone}` : ''}${e.ids?.length ? ' has-ids' : ''}`} onClick={() => showEntry(e)} title={e.ids?.length ? 'Show these items' : time(e.t)}>
+            {!visibleLog.length && <div className="agent-empty">{editsOnly ? 'No edits yet.' : 'Nothing yet. What the agent does shows up here as it happens.'}</div>}
+            {visibleLog.map((e) => (
+              <div
+                key={e.id}
+                className={`agent-entry k-${e.kind}${e.tone ? ` t-${e.tone}` : ''}${e.ids?.length ? ' has-ids' : ''}`}
+                onClick={() => showEntry(e)}
+                title={e.ids?.length ? `Show ${e.ids.length} item${e.ids.length === 1 ? '' : 's'}` : time(e.t)}
+              >
                 <span className="agent-time">{time(e.t)}</span>
                 <span className="agent-text">{e.text}</span>
+                {e.ids?.length ? <span className="agent-count">{e.ids.length}</span> : null}
               </div>
             ))}
           </div>

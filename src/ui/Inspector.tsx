@@ -50,7 +50,7 @@ import { detachConnector } from '../model/connectors';
 import { isPathShape, isSmooth, pathNodes } from '../model/path';
 import * as A from '../store/actions';
 import { S, goToItems, mutate, readOnly, select, set, setPrefs, toast, useStore } from '../store/store';
-import { ColorInput, Field, More, NumberInput, Section, Segmented, Slider, TextInput, Toggle, setFolds } from './controls';
+import { ColorInput, Field, More, NumberInput, Section, Segmented, Slider, TextInput, Toggle, setFolds, shortcutHint } from './controls';
 import { ExplainShapePanel, FramePanel } from './ExplainInspector';
 import { DashSelect, Row, StyleSection, TextFormatRows, restyle, type TextFormat } from './StyleSection';
 import { TEXT_KEYS, commonLook, mergeLabelStyle } from '../model/style';
@@ -101,26 +101,26 @@ function ArrangeBar({ count }: { count: number }) {
         <FlipVertical2 size={15} />
       </button>
       <span className="sep" />
-      <button title="Bring to front (Ctrl+Shift+])" onClick={() => A.reorder('front')}>
+      <button title={`Bring to front${shortcutHint('arrange.front')}`} onClick={() => A.reorder('front')}>
         <BringToFront size={15} />
       </button>
-      <button title="Bring forward (Ctrl+])" onClick={() => A.reorder('forward')}>
+      <button title={`Bring forward${shortcutHint('arrange.forward')}`} onClick={() => A.reorder('forward')}>
         <ArrowUpToLine size={15} />
       </button>
-      <button title="Send backward (Ctrl+[)" onClick={() => A.reorder('backward')}>
+      <button title={`Send backward${shortcutHint('arrange.backward')}`} onClick={() => A.reorder('backward')}>
         <ArrowDownToLine size={15} />
       </button>
-      <button title="Send to back (Ctrl+Shift+[)" onClick={() => A.reorder('back')}>
+      <button title={`Send to back${shortcutHint('arrange.back')}`} onClick={() => A.reorder('back')}>
         <SendToBack size={15} />
       </button>
       <span className="sep" />
-      <button title="Group (Ctrl+G)" disabled={count < 2} onClick={A.groupSelection}>
+      <button title={`Group${shortcutHint('arrange.group')}`} disabled={count < 2} onClick={A.groupSelection}>
         <Group size={15} />
       </button>
-      <button title="Ungroup (Ctrl+Shift+G)" onClick={A.ungroupSelection}>
+      <button title={`Ungroup${shortcutHint('arrange.ungroup')}`} onClick={A.ungroupSelection}>
         <Ungroup size={15} />
       </button>
-      <button title="Lock / unlock (Ctrl+Shift+L)" onClick={A.toggleLock}>
+      <button title={`Lock / unlock${shortcutHint('edit.lock')}`} onClick={A.toggleLock}>
         <Lock size={15} />
       </button>
     </div>

@@ -231,3 +231,42 @@ describe('agent setup', () => {
     setAgent({ url: 'ws://127.0.0.1:47821/app' });
   });
 });
+
+describe('agent vision and presence', () => {
+  it('doc.inspect returns parts with pin coords, layout issues, user view, and ERC in one call', async () => {
+    await call('components.place', { symbol: 'resistor', ref: 'R1', value: '10k', x: 100, y: 100 });
+    await call('components.place', { symbol: 'resistor', ref: 'R2', value: '10k', x: 103, y: 102 }); // overlapping + off-grid
+    const report = await call<{
+      parts: { ref: string; pins: { id: string; x: number; y: number }[] }[];
+      layoutIssues: { overlaps: { a: string; b: string }[]; offGrid: { ref?: string }[] };
+      userView: { viewport: { w: number; h: number }; selection: unknown[] };
+      erc: { errors: number; warnings: number };
+    }>('doc.inspect');
+    expect(report.parts).toHaveLength(2);
+    expect(report.parts[0].pins.length).toBeGreaterThanOrEqual(2);
+    expect(report.layoutIssues.overlaps.length).toBe(1);
+    expect(report.layoutIssues.offGrid.some((o) => o.ref === 'R2')).toBe(true);
+    expect(report.userView.viewport).toBeDefined();
+    expect(report.erc).toBeDefined();
+  });
+
+  it('buildVisionOverlay renders coordinate grid rulers and pin/component annotations', async () => {
+    const { buildVisionOverlay } = await import('../agent/vision');
+    await call('components.place', { symbol: 'resistor', ref: 'R1', x: 100, y: 100 });
+    const svg = buildVisionOverlay(S().doc, { x: 0, y: 0, w: 300, h: 200 }, { grid: true, annotate: true, theme: 'dark' });
+    expect(svg).toContain('agent-vision-grid');
+    expect(svg).toContain('agent-vision-annotate');
+    expect(svg).toContain('R1 (100,100)');
+  });
+
+  it('tracks typed flash (added vs wires), motion trail, and live action chip for visual presence', async () => {
+    await call('session.start', { name: 'Claude', goal: 'Build divider' });
+    const r1 = await call<{ id: string }>('components.place', { symbol: 'resistor', ref: 'R1', x: 100, y: 100 });
+    expect(A().flash?.added).toContain(r1.id);
+    expect(A().action?.text).toContain('R1');
+    await call<{ id: string }>('components.place', { symbol: 'resistor', ref: 'R2', x: 300, y: 100 });
+    expect(A().prevCursor).toBeTruthy();
+    const w = await call<{ id: string }>('wires.connect', { from: { ref: 'R1', port: '2' }, to: { ref: 'R2', port: '1' } });
+    expect(A().flash?.wires).toContain(w.id);
+  });
+});

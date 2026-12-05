@@ -389,13 +389,36 @@ export function ContextMenu() {
   useEffect(() => {
     if (!menu) return;
     const closeIt = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && close();
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close();
+    // rows of the panel that has focus (a submenu once you are in one), else the top-level one
+    const rows = () => {
+      const panel = (document.activeElement as HTMLElement | null)?.closest('.ctx') ?? ref.current?.querySelector('.ctx');
+      return [...(panel?.querySelectorAll<HTMLButtonElement>(':scope > .ctx-row-wrap > .ctx-row:not(:disabled)') ?? [])];
+    };
+    // keys reach the menu before the app's shortcuts, like the menu bar
+    const onKey = (e: KeyboardEvent) => {
+      const stop = () => (e.preventDefault(), e.stopPropagation());
+      if (e.key === 'Escape') {
+        stop();
+        close();
+      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        stop();
+        const items = rows();
+        const at = items.indexOf(document.activeElement as HTMLButtonElement);
+        const d = e.key === 'ArrowDown' ? 1 : -1;
+        items[at < 0 ? (d > 0 ? 0 : items.length - 1) : (at + d + items.length) % items.length]?.focus();
+      } else if (e.key === 'Home' || e.key === 'End') {
+        stop();
+        const items = rows();
+        items[e.key === 'Home' ? 0 : items.length - 1]?.focus();
+      }
+    };
+    rows()[0]?.focus();
     window.addEventListener('pointerdown', closeIt, true);
-    window.addEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, true);
     window.addEventListener('blur', close);
     return () => {
       window.removeEventListener('pointerdown', closeIt, true);
-      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keydown', onKey, true);
       window.removeEventListener('blur', close);
     };
   }, [menu]);

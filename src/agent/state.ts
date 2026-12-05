@@ -1,6 +1,6 @@
 import { isLoopbackAgentUrl } from './url';
 import { create } from 'zustand';
-import type { Point } from '../model/types';
+import type { Point, Rect } from '../model/types';
 
 /**
  * State of the AI agent link (see agent/link.ts): who the agent is, what it is
@@ -44,6 +44,8 @@ export interface AgentState {
   enabled: boolean;
   url: string;
   connected: boolean;
+  /** Another Nodal window took the link; do not auto-reconnect and fight over it. */
+  standby: boolean;
   /** Last connection problem, for the panel. */
   linkError: string | null;
   /** Agents connected to the bridge right now. */
@@ -53,19 +55,29 @@ export interface AgentState {
   color: string;
   goal: string;
   progress: { text: string; fraction?: number } | null;
+  /** Currently executing call (for live feedback on slow calls like screenshots or batches). */
+  activeCall: { method: string; label: string; startedAt: number } | null;
   /** Page the agent edits by default (its own; never the user's page). */
   page?: string;
   /** Where the agent is "looking": its cursor on the canvas. */
   cursor: (Point & { page: string }) | null;
+  /** Previous cursor location, for a brief motion trail when the agent moves. */
+  prevCursor: (Point & { page: string; t: number }) | null;
+  /** Short live action label shown right beside the cursor. */
+  action: { text: string; kind: 'edit' | 'read' | 'check' | 'vision'; t: number } | null;
   /** Last message, shown as a bubble at the cursor for a few seconds. */
   bubble: { text: string; tone: AgentLogEntry['tone']; t: number } | null;
-  /** Items the last edit touched, outlined briefly. */
-  flash: { ids: string[]; page: string; t: number } | null;
+  /** Items the last edit or inspection touched, highlighted briefly on the canvas. */
+  flash: { ids: string[]; added?: string[]; wires?: string[]; kind?: 'edit' | 'inspect'; page: string; t: number } | null;
+  /** Viewfinder scan pulse when the agent looks at an area with doc.screenshot. */
+  scan: { rect: Rect; page: string; t: number } | null;
   /** Items the agent made or changed during this session (what the 'items' guard protects). */
   owned: ReadonlySet<string>;
   guard: GuardMode;
   /** The user's view follows the agent's edits. */
   follow: boolean;
+  /** Timestamp until which follow is paused because the user manually panned/zoomed. */
+  followPausedUntil: number;
   log: AgentLogEntry[];
   /** A question waiting for the user's reply (session.waitForUser). */
   question: AgentQuestion | null;
@@ -103,6 +115,7 @@ export const useAgent = create<AgentState>(() => ({
   // a remote URL saved by an older version (e.g. from a crafted #agent= link) is dropped
   url: saved.url && isLoopbackAgentUrl(saved.url) ? saved.url : DEFAULT_AGENT_URL,
   connected: false,
+  standby: false,
   linkError: null,
   clients: 0,
   status: 'idle',
@@ -110,13 +123,18 @@ export const useAgent = create<AgentState>(() => ({
   color: AGENT_COLOR,
   goal: '',
   progress: null,
+  activeCall: null,
   page: undefined,
   cursor: null,
+  prevCursor: null,
+  action: null,
   bubble: null,
   flash: null,
+  scan: null,
   owned: new Set(),
   guard: saved.guard ?? 'items',
   follow: saved.follow ?? true,
+  followPausedUntil: 0,
   log: [],
   question: null,
   collapsed: saved.collapsed ?? false,

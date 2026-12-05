@@ -23,7 +23,7 @@ import {
 } from '../store/symbolSession';
 import { svgToPrims } from '../io/svgImport';
 import { Modal } from './Dialogs';
-import { Field, NumberInput, Section, TextInput } from './controls';
+import { Field, NumberInput, Section, TextInput, shortcutHint } from './controls';
 
 /*
  * The symbol editor is a page on the canvas (see store/symbolSession): every
@@ -120,7 +120,7 @@ export function SymbolBar() {
           <span className="sb-label">Save as </span>copy
         </button>
       )}
-      <button className="primary-btn" onClick={() => save(false)} disabled={!!problem} title="Save the symbol and go back to the circuit (Ctrl+S)">
+      <button className="primary-btn" onClick={() => save(false)} disabled={!!problem} title={`Save the symbol and go back to the circuit${shortcutHint('file.save')}`}>
         <Save size={14} /> <span className="sb-label">{meta.variantOf ? (meta.id ? 'Save this type' : 'Add this type') : meta.id ? 'Save symbol' : 'Add to My symbols'}</span>
         <span className="sb-short">Save</span>
       </button>
