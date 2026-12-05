@@ -281,3 +281,29 @@ describe('turning a free connector', () => {
     expect(s.x + s.w).toBeCloseTo(0, 6);
   });
 });
+
+describe('symbol-editor pin attachments', () => {
+  it('snaps and resolves lines all the way to the pin centre instead of stopping at the 20x20 pin box', () => {
+    const doc = createDoc();
+    const p1 = makeComponent(doc, '__pin', 0, 20);
+    const p2 = makeComponent(doc, '__pin', 80, 20);
+    doc.items[p1.id] = p1;
+    doc.items[p2.id] = p2;
+
+    // Only the centre spot is offered on a pin marker
+    const spots = attachSpots(doc, p1);
+    expect(spots).toHaveLength(1);
+    near(spots[0].pt, { x: 0, y: 20 });
+
+    // Gluing near the edge of the pin icon still lands on the exact pin centre
+    const glue = findGlue(doc, { x: 9, y: 20 }, 12);
+    expect(glue?.attach).toEqual({ id: p1.id, fx: 0.5, fy: 0.5 });
+    near(glue!.pt, { x: 0, y: 20 });
+
+    // Even a floating attachment (no fx/fy) resolves straight to the pin centre, not 10px short
+    const line = add(doc, 'line', 0, 20, 80, 0, { from: { id: p1.id }, to: { id: p2.id } });
+    const resolved = resolveConnector(doc, line);
+    near(resolved.start, { x: 0, y: 20 });
+    near(resolved.end, { x: 80, y: 20 });
+  });
+});

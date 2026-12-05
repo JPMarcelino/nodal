@@ -4,7 +4,11 @@ import { dist, polylineBounds, simplify, toWorld } from './geometry';
 import { pointInPolygon, shapeOutline } from './path';
 import { instanceSymbol } from './registry';
 import { rectCentre, rotateDeg, shapeBox, shapeRot } from './rotation';
+import { PIN_SYMBOL } from './symbols';
 import type { Attach, CircuitDoc, ConnectorRoute, Item, Point, Rect, ShapeItem } from './types';
+
+/** Symbol-editor pin markers are point terminals: lines attached to them must reach the pin centre, not stop at the 20×20 icon box. */
+const isPinItem = (it: Item | undefined): boolean => it?.type === 'component' && it.symbol === PIN_SYMBOL;
 
 /**
  * Connectors: lines and arrows with bends that can be glued to shapes and
@@ -144,6 +148,7 @@ const CORNERS: [number, number][] = [
 export function attachSpots(doc: Pick<CircuitDoc, 'items' | 'symbols'>, it: Item | undefined): AttachSpot[] {
   const f = targetFrame(doc, it);
   if (!f || !it) return [];
+  if (isPinItem(it)) return [{ fx: 0.5, fy: 0.5, pt: f.c }];
   const out: AttachSpot[] = [];
   const add = (a: number, b: number) => {
     const fx = Math.round(((a + 1) / 2) * 1e4) / 1e4;
@@ -243,6 +248,10 @@ export function findGlue(doc: CircuitDoc, p: Point, tol: number, exclude?: strin
   if (spot) return { attach: { id: spot.id, fx: spot.s.fx, fy: spot.s.fy }, pt: spot.s.pt };
   for (const it of cands) {
     const f = targetFrame(doc, it)!;
+    if (isPinItem(it)) {
+      if (dist(f.c, p) <= Math.max(tol, 10)) return { attach: { id: it.id, fx: 0.5, fy: 0.5 }, pt: f.c };
+      continue;
+    }
     const l = toLocal(f, p);
     const pa = tol / Math.max(Math.hypot(f.u.x, f.u.y), 1e-9);
     const pb = tol / Math.max(Math.hypot(f.v.x, f.v.y), 1e-9);
@@ -417,14 +426,18 @@ interface End {
 /** The point the attachment pins to, or the target's centre for a floating one (null: not resolvable). */
 function anchorOf(doc: Pick<CircuitDoc, 'items' | 'symbols'> | null, a: Attach | undefined): Point | null {
   if (!a || !doc) return null;
-  const f = targetFrame(doc, doc.items[a.id]);
+  const it = doc.items[a.id];
+  const f = targetFrame(doc, it);
   if (!f) return null;
+  if (isPinItem(it)) return f.c;
   return isFixed(a) ? fromLocal(f, 2 * a.fx! - 1, 2 * a.fy! - 1) : f.c;
 }
 
 function resolveEnd(doc: Pick<CircuitDoc, 'items' | 'symbols'> | null, a: Attach | undefined, free: Point, toward: Point, route: ConnectorRoute): End {
-  const f = a && doc ? targetFrame(doc, doc.items[a.id]) : null;
+  const it = a && doc ? doc.items[a.id] : undefined;
+  const f = it && doc ? targetFrame(doc, it) : null;
   if (!a || !f) return { pt: free, dir: null };
+  if (isPinItem(it)) return { pt: f.c, dir: null };
   if (isFixed(a)) {
     const l = { x: 2 * a.fx! - 1, y: 2 * a.fy! - 1 };
     return { pt: fromLocal(f, l.x, l.y), dir: sideNormal(f, l) };
