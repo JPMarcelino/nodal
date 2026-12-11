@@ -9,12 +9,14 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "build:web": "vite build",
+    "build:mcp": "vite build -c vite.mcp.config.ts",
     "deploy:web": "bash scripts/deploy-web.sh",
     "typecheck": "tsc -b",
     "test": "vitest run",
     "preview": "vite preview",
     "tauri": "tauri",
-    "agent": "node agent-bridge/nodal-agent.mjs"
+    "agent": "node agent-bridge/nodal-agent.mjs",
+    "mcp": "npm run build:mcp && node dist-mcp/nodal-mcp.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.1.1",

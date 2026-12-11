@@ -161,6 +161,10 @@ Write `$…$` for inline maths or `$$…$$` for display maths in free text, zone
 - Named versions are kept forever; automatic ones thin out over time (recent ones, then one per hour, then one per day for a month).
 
 ### AI agents
+- **Agent-first MCP server, no browser needed:** `nodal-mcp.mjs` is one ~400 KB file (Node ≥ 18, no npm packages) that runs Nodal's real circuit engine headless — symbol library and DSL, routing around parts, junctions, nets, rule check, SVG/SPICE/KiCad/BOM/DXF export, undo — behind 11 lean tools (`circuit_build` places and wires a whole schematic in one atomic call). It also serves a tiny live **review window** on `127.0.0.1` where you watch the agent's circuit update, hover pins and nets, sketch on it, pin notes, and press *Send to Agent* or *Approve*; the agent gets your markup grounded to parts, pins and nets. One line installs it ([details](src/mcp/README.md)):
+  ```bash
+  mkdir -p ~/.nodal && curl -fsSLo ~/.nodal/nodal-mcp.mjs https://jpmarcelino.github.io/nodal/nodal-mcp.mjs && claude mcp add nodal -- node ~/.nodal/nodal-mcp.mjs
+  ```
 - **Let an AI agent draw for you:** *File → AI agent link* connects Nodal to the agent bridge ([`agent-bridge/`](agent-bridge/README.md)). Through it, Claude Code and other MCP clients — or any program, over HTTP or the command line — can do everything Nodal does: place and wire parts, draw shapes and notes, make symbols, manage pages, run the rule check, read nets, export and take screenshots. About 100 methods in all.
   ```bash
   claude mcp add nodal -- node /path/to/nodal/agent-bridge/nodal-agent.mjs mcp
@@ -258,6 +262,7 @@ npm run dev        # web app at http://localhost:1420
 npm test           # unit tests (geometry, junctions, symbol grid checks)
 npm run tauri dev  # desktop app (needs Rust + the Tauri system dependencies)
 npm run agent      # the AI agent bridge (see agent-bridge/README.md)
+npm run build:mcp  # the standalone agent-first MCP server -> dist-mcp/nodal-mcp.mjs (see src/mcp/README.md)
 ```
 
 ```bash

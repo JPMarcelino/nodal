@@ -1,0 +1,284 @@
+import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { createServer } from 'node:http';
+import process from 'node:process';
+import { docPages } from '../model/pages';
+import type { Rect } from '../model/types';
+import type { App, ViewerLink } from './app';
+import { sceneSvg, viewerMeta, type Theme } from './render';
+import { VERSION } from './server';
+import { WsConn, acceptUpgrade } from './ws';
+import VIEWER_HTML from './viewer.html?raw';
+
+/**
+ * The human's window: a tiny page (inlined HTML + vanilla JS) served on
+ * 127.0.0.1, streaming Nodal's rendering of the circuit over a WebSocket on
+ * every change, and taking the human's sketches, notes, selection and
+ * Send / Approve back to the agent. A random key in the URL keeps other web
+ * pages (and other users of the machine) out.
+ */
+
+export interface ViewerOptions {
+  port?: number;
+  /** Try this port first, falling back to any free one. */
+  preferPort?: number;
+  token?: string;
+  log?: (s: string) => void;
+}
+
+interface Client {
+  ws: WsConn;
+  theme: Theme;
+  page: string | null;
+  sentRev: number;
+}
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+export class Viewer implements ViewerLink {
+  url = '';
+  port = 0;
+  readonly token: string;
+  private server: any = null;
+  private clientsSet = new Set<Client>();
+  private cache = new Map<string, { svg: string; box: Rect; meta: unknown }>();
+  private pending = new Map<string, (png: string | null) => void>();
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private log: (s: string) => void;
+  private unsub: (() => void)[] = [];
+
+  constructor(
+    private app: App,
+    private opts: ViewerOptions = {},
+  ) {
+    this.token = opts.token ?? randomBytes(12).toString('base64url');
+    this.log = opts.log ?? (() => {});
+  }
+
+  clients() {
+    return this.clientsSet.size;
+  }
+
+  async start(): Promise<string> {
+    const tryListen = (port: number) =>
+      new Promise<any>((resolve, reject) => {
+        const srv = createServer((req: any, res: any) => this.http(req, res));
+        srv.on('upgrade', (req: any, socket: any) => this.upgrade(req, socket));
+        srv.once('error', reject);
+        srv.listen(port, '127.0.0.1', () => resolve(srv));
+      });
+    const first = this.opts.port ?? this.opts.preferPort ?? 0;
+    try {
+      this.server = await tryListen(first);
+    } catch (e) {
+      if (this.opts.port !== undefined || first === 0) throw e;
+      this.server = await tryListen(0);
+    }
+    this.port = this.server.address().port;
+    this.url = `http://127.0.0.1:${this.port}/?k=${this.token}`;
+    this.unsub.push(this.app.engine.onChange(() => this.schedule()));
+    this.unsub.push(
+      this.app.human.onChange((what) => {
+        if (what === 'annotations') this.broadcast({ t: 'annotations', list: this.app.human.annotations });
+        else this.broadcast(this.statusMsg());
+      }),
+    );
+    return this.url;
+  }
+
+  stop() {
+    for (const u of this.unsub) u();
+    for (const c of this.clientsSet) c.ws.close();
+    this.clientsSet.clear();
+    this.server?.close();
+  }
+
+  openInBrowser(): boolean {
+    const [cmd, args] = process.platform === 'darwin' ? ['open', [this.url]] : process.platform === 'win32' ? ['cmd', ['/c', 'start', '""', this.url]] : ['xdg-open', [this.url]];
+    try {
+      const child = spawn(cmd as string, args as string[], { detached: true, stdio: 'ignore' });
+      child.on('error', () => this.log(`nodal-mcp: could not open a browser; open ${this.url}`));
+      child.unref();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /* ---------------- HTTP ---------------- */
+
+  private hostOk(req: any) {
+    const host = String(req.headers.host ?? '');
+    return host === `127.0.0.1:${this.port}` || host === `localhost:${this.port}` || host === `[::1]:${this.port}`;
+  }
+
+  private http(req: any, res: any) {
+    const url = new URL(req.url ?? '/', 'http://x');
+    const headers = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' };
+    if (!this.hostOk(req)) {
+      res.writeHead(421, headers);
+      return res.end('Misdirected request');
+    }
+    if (url.pathname === '/health') {
+      res.writeHead(200, { ...headers, 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ ok: true, app: 'nodal-mcp', version: VERSION, tabs: this.clientsSet.size }));
+    }
+    if (url.pathname !== '/' && url.pathname !== '/index.html') {
+      res.writeHead(404, headers);
+      return res.end('Not found');
+    }
+    if (url.searchParams.get('k') !== this.token) {
+      res.writeHead(403, { ...headers, 'content-type': 'text/plain; charset=utf-8' });
+      return res.end('Nodal viewer: open the full URL the agent gave you (it carries a key).');
+    }
+    res.writeHead(200, {
+      ...headers,
+      'content-type': 'text/html; charset=utf-8',
+      'content-security-policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'self' ws://127.0.0.1:* ws://localhost:*; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    });
+    res.end(VIEWER_HTML);
+  }
+
+  private upgrade(req: any, socket: any) {
+    const url = new URL(req.url ?? '/', 'http://x');
+    const origin = req.headers.origin as string | undefined;
+    const originOk = !origin || origin === `http://127.0.0.1:${this.port}` || origin === `http://localhost:${this.port}`;
+    if (url.pathname !== '/ws' || url.searchParams.get('k') !== this.token || !this.hostOk(req) || !originOk) {
+      socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
+      return;
+    }
+    const ws = acceptUpgrade(req, socket);
+    if (!ws) return;
+    const c: Client = { ws, theme: url.searchParams.get('theme') === 'dark' ? 'dark' : 'light', page: null, sentRev: -1 };
+    this.clientsSet.add(c);
+    ws.onclose = () => this.clientsSet.delete(c);
+    ws.onmessage = (text) => this.onMessage(c, text);
+    this.sendScene(c);
+    ws.send(JSON.stringify({ t: 'annotations', list: this.app.human.annotations }));
+    ws.send(JSON.stringify(this.statusMsg()));
+  }
+
+  /* ---------------- streaming ---------------- */
+
+  private statusMsg() {
+    const h = this.app.human;
+    return { t: 'status', status: h.status, waiting: h.waiting, selection: h.selection, events: h.events.slice(-30).map((e) => ({ kind: e.kind, text: e.text, t: e.t })) };
+  }
+
+  private broadcast(msg: unknown) {
+    const text = JSON.stringify(msg);
+    for (const c of this.clientsSet) c.ws.send(text);
+  }
+
+  private schedule() {
+    if (this.timer) return;
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      for (const c of this.clientsSet) this.sendScene(c);
+    }, 40);
+  }
+
+  private scene(page: string, theme: Theme) {
+    const key = `${this.app.engine.rev}|${page}|${theme}`;
+    let hit = this.cache.get(key);
+    if (!hit) {
+      const doc = this.app.engine.doc;
+      const { svg, box } = sceneSvg(doc, page, theme);
+      hit = { svg, box, meta: viewerMeta(doc, page) };
+      if (this.cache.size > 8) this.cache.clear();
+      this.cache.set(key, hit);
+    }
+    return hit;
+  }
+
+  private sendScene(c: Client) {
+    const e = this.app.engine;
+    const pages = docPages(e.doc);
+    const page = c.page && pages.some((p) => p.id === c.page) ? c.page : e.page;
+    const s = this.scene(page, c.theme);
+    c.sentRev = e.rev;
+    c.ws.send(
+      JSON.stringify({
+        t: 'scene',
+        rev: e.rev,
+        name: e.doc.name,
+        page,
+        agentPage: e.page,
+        pages: pages.map((p) => ({ id: p.id, name: p.name })),
+        grid: e.doc.settings.grid,
+        theme: c.theme,
+        svg: s.svg,
+        box: s.box,
+        meta: s.meta,
+        file: this.app.file,
+      }),
+    );
+  }
+
+  /* ---------------- from the human ---------------- */
+
+  private onMessage(c: Client, text: string) {
+    let m: any;
+    try {
+      m = JSON.parse(text);
+    } catch {
+      return;
+    }
+    const h = this.app.human;
+    const page = c.page ?? this.app.engine.page;
+    switch (m?.t) {
+      case 'theme':
+        c.theme = m.theme === 'dark' ? 'dark' : 'light';
+        this.sendScene(c);
+        break;
+      case 'page':
+        c.page = typeof m.page === 'string' ? m.page : null;
+        this.sendScene(c);
+        break;
+      case 'ann.add':
+        h.add(m.ann, page);
+        break;
+      case 'ann.edit':
+        h.editNote(m.id, m.text);
+        break;
+      case 'ann.remove':
+        h.remove(m.ids);
+        break;
+      case 'ann.clear':
+        h.clear();
+        break;
+      case 'select':
+        h.select(m.ids);
+        break;
+      case 'send':
+        h.submit('message', m.text, m.refs);
+        break;
+      case 'approve':
+        h.submit('approve', m.text, m.refs);
+        break;
+      case 'raster.result': {
+        const done = this.pending.get(String(m.id));
+        if (done) done(typeof m.png === 'string' && m.png.startsWith('data:image/png;base64,') ? m.png.slice('data:image/png;base64,'.length) : null);
+        break;
+      }
+    }
+  }
+
+  /** Asks the most recently connected tab to draw an SVG to PNG. */
+  rasterize(svg: string, box: Rect, maxSize: number): Promise<string | null> {
+    const tabs = [...this.clientsSet];
+    const c = tabs[tabs.length - 1];
+    if (!c) return Promise.resolve(null);
+    const id = randomBytes(6).toString('hex');
+    const scale = Math.min(4, maxSize / Math.max(box.w, box.h, 1));
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => finish(null), 10000);
+      const finish = (png: string | null) => {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        resolve(png);
+      };
+      this.pending.set(id, finish);
+      c.ws.send(JSON.stringify({ t: 'raster', id, svg, w: Math.max(1, Math.round(box.w * scale)), h: Math.max(1, Math.round(box.h * scale)) }));
+    });
+  }
+}

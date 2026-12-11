@@ -34,6 +34,43 @@ function agentBridge(): Plugin {
 }
 
 /**
+ * The agent-first MCP server (src/mcp, see vite.mcp.config.ts) as one
+ * standalone file the web app serves at ./nodal-mcp.mjs, so it installs with
+ * a single download: every app build also builds it.
+ */
+function nodalMcp(): Plugin {
+  const file = new URL('./dist-mcp/nodal-mcp.mjs', import.meta.url);
+  const buildMcp = async () => {
+    const { build } = await import('vite');
+    await build({ configFile: new URL('./vite.mcp.config.ts', import.meta.url).pathname, logLevel: 'warn' });
+    return readFileSync(file, 'utf8');
+  };
+  let devCopy: Promise<string> | null = null;
+  return {
+    name: 'nodal-mcp',
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        if (!req.url?.split('?')[0].endsWith('/nodal-mcp.mjs')) return next();
+        devCopy ??= buildMcp();
+        devCopy.then(
+          (src) => {
+            res.setHeader('content-type', 'text/javascript; charset=utf-8');
+            res.end(src);
+          },
+          (e) => {
+            devCopy = null;
+            next(e);
+          },
+        );
+      });
+    },
+    async generateBundle() {
+      this.emitFile({ type: 'asset', fileName: 'nodal-mcp.mjs', source: await buildMcp() });
+    },
+  };
+}
+
+/**
  * The KiCad symbol library (built into kicad-library/ by
  * scripts/build-kicad-library.ts) at ./kicad/ while developing; the deploy
  * script copies it next to the built app.
@@ -106,7 +143,7 @@ function contentSecurityPolicy(env: Record<string, string | undefined>): Plugin 
 
 // BASE_PATH is set by the GitHub Pages workflow; desktop builds use relative paths.
 export default defineConfig(({ mode }) => ({
-  plugins: [react(), agentBridge(), kicadLibrary(), contentSecurityPolicy({ ...loadEnv(mode, process.cwd(), 'VITE_'), ...process.env })],
+  plugins: [react(), agentBridge(), nodalMcp(), kicadLibrary(), contentSecurityPolicy({ ...loadEnv(mode, process.cwd(), 'VITE_'), ...process.env })],
   define: { __APP_VERSION__: JSON.stringify(pkg.version) },
   base: process.env.BASE_PATH ?? './',
   clearScreen: false,
