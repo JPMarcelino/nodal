@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { create } from 'zustand';
+import { useModalOpen } from './modalState';
 
 /*
  * In-app question dialog (the browser's confirm() can't offer "Save", looks out
@@ -76,6 +77,7 @@ if (typeof window !== 'undefined') {
 export function AskHost() {
   const q = useAsk((s) => s.q);
   const open = !!q;
+  useModalOpen(open);
   // focus goes back to whatever had it before the question appeared
   useEffect(() => {
     if (!open) return;

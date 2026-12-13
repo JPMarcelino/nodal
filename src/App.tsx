@@ -1,4 +1,4 @@
-import { useEffect, type CSSProperties } from 'react';
+import { useEffect, useRef, type CSSProperties } from 'react';
 import { Canvas, canvasKeys } from './canvas/Canvas';
 import { isDesktop } from './io/files';
 import { importDroppedFiles } from './io/importFiles';
@@ -22,6 +22,7 @@ import { AgentPanel } from './agent/AgentPanel';
 import { Tooltips } from './ui/Tooltips';
 import { usePanelWidth } from './ui/PanelResizer';
 import { EquationHost } from './ui/EquationZone';
+import { hasOpenModal } from './ui/modalState';
 
 function isTyping(e: KeyboardEvent) {
   const t = e.target as HTMLElement | null;
@@ -61,6 +62,16 @@ export function App() {
     return () => narrow.removeEventListener('change', fit);
   }, []);
 
+  // on a very narrow screen the two floating panels would cover each other: opening one closes the other
+  const prevPanels = useRef({ left, right });
+  useEffect(() => {
+    const was = prevPanels.current;
+    prevPanels.current = { left, right };
+    if (window.innerWidth >= 680 || !left || !right) return;
+    if (!was.left && left) set({ rightPanel: false });
+    else if (!was.right && right) set({ leftPanel: false });
+  }, [left, right]);
+
   useEffect(() => {
     const title = `${dirty ? '• ' : ''}${name} — Nodal`;
     document.title = title;
@@ -77,7 +88,8 @@ export function App() {
       let combo = eventToCombo(e);
       // "?" typed on a layout where it isn't Shift+/ (or reported without Shift) still means Shift+/
       if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey) combo = 'Shift+/';
-      if (S().dialog) return; // dialogs own the keyboard
+      // dialogs (the store's, and the local confirms / asks / import dialogs) own the keyboard
+      if (S().dialog || hasOpenModal()) return;
       if (isTyping(e)) {
         const cmd = findCommand(combo);
         if (cmd && GLOBAL_WHILE_TYPING.has(cmd.id)) {

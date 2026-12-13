@@ -142,6 +142,10 @@ async function offerImport(name: string, text: string, format: Exclude<NodalFile
 /** Opens a circuit kept in version history (one that was closed or replaced). */
 export async function openFromHistory(doc: CircuitDoc) {
   if (symbolEditorOpen()) return false;
+  if (S().viewOnly) {
+    toast('Leave the live session first', 'error');
+    return false;
+  }
   if (!(await confirmDiscard('Opening another circuit'))) return;
   // history entries can predate the loader's page-colour sanitising
   replaceDoc(normalizePages({ ...doc, settings: { ...doc.settings, background: safeColour(doc.settings.background) } }), null);
@@ -178,6 +182,8 @@ function loadCircuit(doc: CircuitDoc, path: string | null) {
  * copy was opened.
  */
 export async function openSessionCopy(doc: CircuitDoc): Promise<boolean> {
+  // the guest's own circuit is set aside behind the symbol page: replacing it now would lose the page
+  if (symbolEditorOpen()) return false;
   const copy = { ...doc, id: uid('d'), name: `${doc.name} (copy)` };
   if (!(await confirmDiscard('Keeping the shared circuit'))) {
     // an empty shared circuit, or a history failure, saves nothing: only then say so

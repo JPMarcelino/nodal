@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import type { GridStyle, Tool } from '../model/types';
 import { GRID_SIZES, GRID_STYLE_NAMES } from '../model/doc';
 import { COMMAND_MAP, keysFor, prettyKey, setGridSize } from '../store/commands';
-import { dismissToast, useStore, type Toast } from '../store/store';
+import { dismissToast, readOnly, useStore, type Toast } from '../store/store';
 import { isExplainTool } from '../store/explain';
 import { NumberInput } from './controls';
 
@@ -84,10 +84,10 @@ function GridSizeMenu({ grid, disabled }: { grid: number; disabled: boolean }) {
       e.stopPropagation();
       setOpen(false);
     };
-    window.addEventListener('pointerdown', close);
+    window.addEventListener('pointerdown', close, true);
     window.addEventListener('keydown', esc, true);
     return () => {
-      window.removeEventListener('pointerdown', close);
+      window.removeEventListener('pointerdown', close, true);
       window.removeEventListener('keydown', esc, true);
     };
   }, [open]);
@@ -150,7 +150,8 @@ function SnapToggles() {
   const align = useStore((s) => s.prefs.alignGuides);
   const spacing = useStore((s) => s.prefs.spacingGuides);
   const labels = useStore((s) => s.prefs.labelGuides);
-  const viewOnly = useStore((s) => s.viewOnly);
+  // the document settings can't change in View mode either
+  const viewOnly = useStore((s) => readOnly(s));
   const gridStyle = useStore((s) => s.doc.settings.gridStyle ?? 'dots');
   const refs = useStore((s) => !s.doc.settings.hideRefs);
   const values = useStore((s) => !s.doc.settings.hideValues);

@@ -52,7 +52,7 @@ import { confirmDelete } from '../ui/Ask';
 import { X, isExplainTool, setX } from './explain';
 
 const sel = () => new Set(S().selection);
-const editable = () => S().selection.filter((id) => vdoc().items[id] && !vdoc().items[id].locked);
+const editable = () => S().selection.filter((id) => vdoc().items[id] && !vdoc().items[id].locked && !vdoc().items[id].hidden);
 
 /* ------------------------------------------------------------------ */
 /* Tools & placement                                                   */
@@ -142,12 +142,14 @@ export function addPresetShape(id: string, at: Point, size: { w: number; h: numb
   const side = Math.min(size.w, size.h);
   const box = preset.square ? { w: side, h: side } : size;
   let out = '';
-  mutate((d) => {
+  const ok = mutate((d) => {
     const s = makePresetShape(d as CircuitDoc, preset, snap(at.x - box.w / 2, g), snap(at.y - box.h / 2, g), box.w, box.h, S().prefs.theme);
     s.group = S().scope;
     d.items[s.id] = s;
     out = s.id;
   });
+  // a refused edit (View mode, a drag running) added nothing to select
+  if (!ok || !out || !vdoc().items[out]) return null;
   set({ selection: [out] });
   return out;
 }
@@ -189,7 +191,7 @@ export function toggleToolLock() {
 export function placeComponent(symbol: string, x: number, y: number, rot: 0 | 90 | 180 | 270 = 0, flipX = false) {
   const { scope, userLibrary } = S();
   let id = '';
-  mutate((d) => {
+  const ok = mutate((d) => {
     // copy user symbols into the document so files are self-contained
     if (userLibrary[symbol] && !d.symbols[symbol]) d.symbols[symbol] = userLibrary[symbol];
     // a user-defined "type" also brings its base override along, so its type picker works elsewhere
@@ -204,6 +206,8 @@ export function placeComponent(symbol: string, x: number, y: number, rot: 0 | 90
     d.items[c.id] = c;
     id = c.id;
   });
+  // a refused edit (View mode, a drag running) placed nothing: '' rather than an id that isn't there
+  if (!ok || !id || !vdoc().items[id]) return '';
   set({ selection: [id] });
   if (symbol !== PIN_SYMBOL) pushRecent(symbol);
   const placed = vdoc().items[id];
@@ -332,7 +336,8 @@ export function setPathNodeKind(kind: 'corner' | 'smooth') {
 export function deleteSelection() {
   // a selected wire node/segment deletes just that part
   const wp = S().wirePart;
-  if (wp && S().selection.length === 1 && S().selection[0] === wp.wire && vdoc().items[wp.wire]) {
+  // (a locked wire or polygon keeps its parts: nothing below deletes it either)
+  if (wp && S().selection.length === 1 && S().selection[0] === wp.wire && vdoc().items[wp.wire] && !vdoc().items[wp.wire].locked) {
     // a polygon corner picked in the edit points tool: remove it (a polygon keeps three); elsewhere Del removes the polygon
     if (vdoc().items[wp.wire].type === 'shape') {
       set({ wirePart: null });
@@ -452,7 +457,8 @@ export function pasteFragment(frag: Fragment, at?: { x: number; y: number }) {
     )
   )
     return;
-  set({ selection: ids });
+  // settling can fold away pieces (a junction merged into another): select only what is there
+  set({ selection: ids.filter((id) => vdoc().items[id]) });
 }
 
 /** Inserts a fragment and tidies its junctions (ones that came without all their wires); returns the ids still there. */
@@ -643,6 +649,8 @@ export function toggleLock() {
   if (!ids.length) return;
   const lock = !ids.every((id) => vdoc().items[id]?.locked);
   mutate((d) => ids.forEach((id) => d.items[id] && (d.items[id].locked = lock)));
+  // a picked wire node/segment can't be edited on a locked wire
+  if (lock) set({ wirePart: null });
   toast(lock ? 'Locked' : 'Unlocked');
 }
 
@@ -870,7 +878,8 @@ export function revealItems(ids: string[], at?: Point | null) {
 }
 
 export function symbolOfSelection() {
-  const c = S().selection.map((id) => vdoc().items[id]).find((i) => i?.type === 'component');
+  // a symbol pin (the symbol editor's own marker) is not a symbol to edit
+  const c = S().selection.map((id) => vdoc().items[id]).find((i) => i?.type === 'component' && i.symbol !== PIN_SYMBOL);
   return c && c.type === 'component' ? getSymbol(vdoc(), c.symbol) : null;
 }
 
@@ -1033,7 +1042,7 @@ export function detachCallouts(ids = S().selection) {
   mutate((d) => {
     for (const id of ids) {
       const s = d.items[id];
-      if (s?.type !== 'shape' || s.kind !== 'callout' || !s.anchor?.id) continue;
+      if (s?.type !== 'shape' || s.kind !== 'callout' || !s.anchor?.id || s.locked) continue;
       const at = calloutAnchor(d as CircuitDoc, s);
       if (at) s.anchor = { dx: 0, dy: 0, x: at.x, y: at.y };
     }
@@ -1059,7 +1068,7 @@ export function addNoteToSelection() {
     if (pts.length >= 2) at = { x: (pts[i].x + pts[i + 1].x) / 2, y: (pts[i].y + pts[i + 1].y) / 2 };
   }
   let id = '';
-  mutate((d) => {
+  const ok = mutate((d) => {
     const s = makeShape(d as CircuitDoc, 'callout', box.x + box.w + 24, box.y - 36, 24, 24);
     s.stroke = X().color;
     s.step = nextStep(d as CircuitDoc);
@@ -1068,6 +1077,7 @@ export function addNoteToSelection() {
     d.items[s.id] = s;
     id = s.id;
   });
+  if (!ok || !id || !vdoc().items[id]) return;
   set({ selection: [id] });
   setX({ editing: id });
 }

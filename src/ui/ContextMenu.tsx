@@ -104,15 +104,17 @@ const rows = (...r: (Row | null | false | '' | undefined)[]): Row[] => {
 
 function canvasMenu(menu: ContextMenuState): { strip: Entry[]; list: Row[] } {
   const grid = S().doc.settings.grid;
+  const ro = readOnly();
   return {
+    // undo / redo (and the other edit commands) are absent while the circuit is read-only
     strip: [
-      { label: 'Paste here', icon: <ClipboardPaste size={15} />, run: () => void A.paste(menu.world), key: keysFor('edit.paste')[0] },
-      cmd('edit.selectAll', 'Select all', <MousePointerSquareDashed size={15} />)!,
-      cmd('edit.undo', 'Undo', <Undo2 size={15} />)!,
-      cmd('edit.redo', 'Redo', <Redo2 size={15} />)!,
-    ],
+      !ro && { label: 'Paste here', icon: <ClipboardPaste size={15} />, run: () => void A.paste(menu.world), key: keysFor('edit.paste')[0] },
+      cmd('edit.selectAll', 'Select all', <MousePointerSquareDashed size={15} />),
+      cmd('edit.undo', 'Undo', <Undo2 size={15} />),
+      cmd('edit.redo', 'Redo', <Redo2 size={15} />),
+    ].filter(Boolean) as Entry[],
     list: rows(
-      {
+      !ro && {
         label: 'Add',
         icon: <Plus size={I} />,
         sub: rows(
@@ -174,17 +176,18 @@ function itemMenu(doc: CircuitDoc, target: string, selection: string[]): { strip
   const anchored = items.some((i) => i.type === 'shape' && i.kind === 'callout' && !!i.anchor?.id && !i.locked);
   const inkToSnap = A.rawInk(selection).length > 0;
   const noteable = items.some((i) => i.type === 'component' || i.type === 'wire');
-  const annotations = callouts || inkToSnap || noteable;
+  const ro = readOnly();
+  const annotations = !ro && (callouts || inkToSnap || noteable);
   return {
     strip: [
-      cmd('edit.cut', 'Cut', <Scissors size={15} />)!,
-      cmd('edit.copy', 'Copy', <Copy size={15} />)!,
-      cmd('edit.duplicate', 'Duplicate', <CopyPlus size={15} />)!,
-      cmd('edit.duplicateIncrement', 'Duplicate and increment', <CopyPlus size={15} />)!,
-      cmd('edit.delete', 'Delete', <Trash2 size={15} />, { danger: true })!,
-    ].filter(Boolean),
+      cmd('edit.cut', 'Cut', <Scissors size={15} />),
+      cmd('edit.copy', 'Copy', <Copy size={15} />),
+      cmd('edit.duplicate', 'Duplicate', <CopyPlus size={15} />),
+      cmd('edit.duplicateIncrement', 'Duplicate and increment', <CopyPlus size={15} />),
+      cmd('edit.delete', 'Delete', <Trash2 size={15} />, { danger: true }),
+    ].filter(Boolean) as Entry[],
     list: rows(
-      !locked && {
+      !ro && !locked && {
         label: 'Transform',
         icon: <RotateCw size={I} />,
         sub: rows(
@@ -197,8 +200,8 @@ function itemMenu(doc: CircuitDoc, target: string, selection: string[]): { strip
           convertible && cmd('arrange.toPath', 'Convert to path', <Route size={I} />),
         ),
       },
-      connectors.length > 0 && cmd('connector.curve', connectors.every((c) => c.route === 'curved') ? 'Straighten line' : 'Curve line', <Spline size={I} />),
-      multi && {
+      !ro && connectors.length > 0 && cmd('connector.curve', connectors.every((c) => c.route === 'curved') ? 'Straighten line' : 'Curve line', <Spline size={I} />),
+      !ro && multi && {
         label: 'Align',
         icon: <AlignStartVertical size={I} />,
         sub: rows(
@@ -218,7 +221,7 @@ function itemMenu(doc: CircuitDoc, target: string, selection: string[]): { strip
           cmd('arrange.sameSize', 'Make same size', <Scaling size={I} />),
         ),
       },
-      {
+      !ro && {
         label: 'Order',
         icon: <Layers3 size={I} />,
         sub: rows(
@@ -232,9 +235,9 @@ function itemMenu(doc: CircuitDoc, target: string, selection: string[]): { strip
         label: 'Group',
         icon: <Group size={I} />,
         sub: rows(
-          multi && cmd('arrange.group', 'Group', <Group size={I} />),
-          grouped && cmd('arrange.ungroup', 'Ungroup', <Ungroup size={I} />),
-          grouped && cmd('arrange.renameGroup', 'Rename group…', <Pencil size={I} />),
+          !ro && multi && cmd('arrange.group', 'Group', <Group size={I} />),
+          !ro && grouped && cmd('arrange.ungroup', 'Ungroup', <Ungroup size={I} />),
+          !ro && grouped && cmd('arrange.renameGroup', 'Rename group…', <Pencil size={I} />),
           t?.group && { label: 'Enter group', icon: <LogIn size={I} />, run: () => A.enterGroup(target), key: keysFor('arrange.enterGroup')[0] },
         ),
       },
@@ -243,9 +246,9 @@ function itemMenu(doc: CircuitDoc, target: string, selection: string[]): { strip
         icon: <MessageSquareText size={I} />,
         sub: rows(
           noteable && cmd('explain.note', 'Add a note', <MessageSquarePlus size={I} />),
-          lone?.type === 'shape' && lone.kind === 'callout' && !lone.locked && { label: 'Edit note', icon: <Pencil size={I} />, run: () => setX({ editing: lone.id }), key: keysFor('edit.properties')[0] },
+          !ro && lone?.type === 'shape' && lone.kind === 'callout' && !lone.locked && { label: 'Edit note', icon: <Pencil size={I} />, run: () => setX({ editing: lone.id }), key: keysFor('edit.properties')[0] },
           inkToSnap && cmd('explain.snapInk', 'Snap ink to shapes', <Shapes size={I} />),
-          anchored && { label: 'Stop following the part', icon: <Unlink size={I} />, run: () => A.detachCallouts(selection) },
+          !ro && anchored && { label: 'Stop following the part', icon: <Unlink size={I} />, run: () => A.detachCallouts(selection) },
           callouts && cmd('explain.renumber', 'Renumber 1, 2, 3…', <ListOrdered size={I} />),
         ),
       },
@@ -254,11 +257,11 @@ function itemMenu(doc: CircuitDoc, target: string, selection: string[]): { strip
         icon: <Route size={I} />,
         sub: rows(
           cmd('wire.highlightNet', 'Highlight net', <Waypoints size={I} />),
-          cmd('wire.reroute', 'Re-route', <Route size={I} />),
-          { label: 'Edit points', icon: <PenTool size={I} />, run: () => A.setTool('node'), key: keysFor('tool.node')[0] },
+          !ro && cmd('wire.reroute', 'Re-route', <Route size={I} />),
+          !ro && { label: 'Edit points', icon: <PenTool size={I} />, run: () => A.setTool('node'), key: keysFor('tool.node')[0] },
         ),
       },
-      {
+      !ro && {
         label: 'Symbol',
         icon: <Shapes size={I} />,
         sub: rows(
@@ -266,7 +269,7 @@ function itemMenu(doc: CircuitDoc, target: string, selection: string[]): { strip
           cmd('symbols.fromSelection', 'Create symbol from selection…', <Shapes size={I} />),
         ),
       },
-      {
+      !ro && {
         label: 'Move to page',
         icon: <PagesIcon size={I} />,
         sub: rows(
@@ -278,8 +281,8 @@ function itemMenu(doc: CircuitDoc, target: string, selection: string[]): { strip
         ),
       },
       '-',
-      cmd('edit.lock', locked ? 'Unlock' : 'Lock', <Lock size={I} />),
-      cmd('edit.hide', 'Hide', <Eye size={I} />),
+      !ro && cmd('edit.lock', locked ? 'Unlock' : 'Lock', <Lock size={I} />),
+      !ro && cmd('edit.hide', 'Hide', <Eye size={I} />),
       { label: 'Zoom to selection', icon: <Move3d size={I} />, run: () => A.glideFit(selection), key: keysFor('view.fitSel')[0] },
       '-',
       { label: multi ? `Export ${selection.length} items…` : 'Export selection…', icon: <Download size={I} />, run: () => openExport({ ids: selection }), key: keysFor('file.exportSelection')[0] },
@@ -307,6 +310,12 @@ function useFit(ref: React.RefObject<HTMLDivElement>, sub: boolean) {
       if (sub) {
         out.left = 'auto';
         out.right = 'calc(100% + 2px)';
+        // flipped, but not off the window's left edge either (it then overlaps its parent instead)
+        const flippedLeft = anchor.left - 2 - w;
+        if (flippedLeft < 6) {
+          out.right = 'auto';
+          out.left = `${6 - anchor.left}px`;
+        }
       } else dx = window.innerWidth - 6 - (left + w);
     }
     const over = top + h - (window.innerHeight - 8);
@@ -410,6 +419,21 @@ export function ContextMenu() {
         stop();
         const items = rows();
         items[e.key === 'Home' ? 0 : items.length - 1]?.focus();
+      } else if (e.key === 'ArrowRight' || (e.key === 'Enter' && (document.activeElement as HTMLElement | null)?.getAttribute('aria-haspopup'))) {
+        // into the submenu of the focused row
+        const row = document.activeElement as HTMLElement | null;
+        stop();
+        if (!row?.classList.contains('ctx-row') || !row.getAttribute('aria-haspopup')) return;
+        if (!row.classList.contains('open')) row.click();
+        setTimeout(() => row.parentElement?.querySelector<HTMLElement>(':scope > .ctx > .ctx-row-wrap > .ctx-row:not(:disabled)')?.focus());
+      } else if (e.key === 'ArrowLeft') {
+        // back out of a submenu to the row that opened it
+        stop();
+        const panel = (document.activeElement as HTMLElement | null)?.closest('.ctx-sub');
+        panel?.parentElement?.querySelector<HTMLElement>(':scope > .ctx-row')?.focus();
+      } else if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Tab' && !['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) {
+        // any other shortcut acts as usual, and the menu gets out of its way
+        close();
       }
     };
     rows()[0]?.focus();

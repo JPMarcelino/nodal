@@ -111,12 +111,19 @@ function MenuBar() {
         setOpen(null);
       }
     };
-    window.addEventListener('pointerdown', close);
+    // capture phase: the tool rail and canvas overlays swallow their own pointerdowns
+    window.addEventListener('pointerdown', close, true);
     window.addEventListener('keydown', onKey, true);
     return () => {
-      window.removeEventListener('pointerdown', close);
+      window.removeEventListener('pointerdown', close, true);
       window.removeEventListener('keydown', onKey, true);
     };
+  }, [open]);
+  // switching menus (arrows or hover) moves the focus to the open menu's button, so Enter / Space can't hit the old one
+  useEffect(() => {
+    if (open === null) return;
+    const a = document.activeElement as HTMLElement | null;
+    if (!a || a === document.body || a.classList.contains('menu-btn')) ref.current?.querySelectorAll<HTMLButtonElement>('.menu-btn')[open]?.focus();
   }, [open]);
   // a dialog opening (from a menu item or a shortcut) closes the menu under it
   useEffect(() => setOpen(null), [dialog]);
@@ -186,10 +193,10 @@ function ZoomMenu({ zoom }: { zoom: number }) {
       e.stopPropagation();
       setOpen(false);
     };
-    window.addEventListener('pointerdown', close);
+    window.addEventListener('pointerdown', close, true);
     window.addEventListener('keydown', esc, true);
     return () => {
-      window.removeEventListener('pointerdown', close);
+      window.removeEventListener('pointerdown', close, true);
       window.removeEventListener('keydown', esc, true);
     };
   }, [open]);

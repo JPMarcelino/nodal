@@ -105,6 +105,22 @@ export function closeEquation(caret: 'before' | 'after' = 'after') {
 
 export const equationOpen = () => !!session;
 
+/**
+ * Open dropdowns of the zone (symbol sets, structure galleries, options menu): each registers a function
+ * that closes it and says whether it had anything open. Esc closes those before the zone itself.
+ */
+const popupClosers = new Set<() => boolean>();
+const closePopups = () => [...popupClosers].reduce((any, close) => close() || any, false);
+function useRegisterPopups(close: () => boolean) {
+  const ref = useRef(close);
+  ref.current = close;
+  useEffect(() => {
+    const f = () => ref.current();
+    popupClosers.add(f);
+    return () => void popupClosers.delete(f);
+  }, []);
+}
+
 /* ------------------------------------------------------------------ */
 /* Keyboard                                                            */
 /* ------------------------------------------------------------------ */
@@ -138,6 +154,8 @@ function onKeyDown(e: KeyboardEvent) {
     stop();
     return closeEquation();
   }
+  // Esc first closes an open gallery / dropdown, and only then the zone
+  if (e.key === 'Escape' && closePopups()) return stop();
   if (mod && !e.altKey) {
     if (k === 'z' && !e.shiftKey) ed.undo();
     else if (k === 'y' || (k === 'z' && e.shiftKey)) ed.redo();
@@ -645,6 +663,32 @@ function Ribbon() {
   const [more, setMore] = useState(false);
   const [setsOpen, setSetsOpen] = useState(false);
   const symbols = SYMBOL_SETS[set];
+  // one dropdown at a time
+  const toggleSets = () => {
+    setOpen(null);
+    setSetsOpen(!setsOpen);
+  };
+  const toggleGallery = (id: string) => {
+    setSetsOpen(false);
+    setOpen(open === id ? null : id);
+  };
+  useRegisterPopups(() => {
+    const any = open !== null || setsOpen;
+    setOpen(null);
+    setSetsOpen(false);
+    return any;
+  });
+  // a gallery opened near the right edge of the window (from the inspector) slides back inside it
+  const galleryRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = galleryRef.current;
+    if (!el) return;
+    el.style.translate = '';
+    const r = el.getBoundingClientRect();
+    const dx = r.right > window.innerWidth - 8 ? window.innerWidth - 8 - r.right : 0;
+    const left = r.left + dx < 8 ? 8 - r.left : dx;
+    if (left) el.style.translate = `${left}px 0`;
+  }, [open]);
   return (
     <div className="eq-ribbon">
       <div className="eq-ribbon-tab">Equation</div>
@@ -658,7 +702,7 @@ function Ribbon() {
             ))}
           </div>
           <div className="eq-symbols-side">
-            <button className="eq-set" onMouseDown={md(() => setSetsOpen(!setsOpen))}>
+            <button className="eq-set" onMouseDown={md(toggleSets)}>
               {symbols.label} ▾
             </button>
             {setsOpen && (
@@ -687,7 +731,7 @@ function Ribbon() {
           <div className="eq-structs">
             {STRUCTURES.map((g) => (
               <div key={g.id} className="eq-struct-wrap">
-                <button className={open === g.id ? 'eq-struct on' : 'eq-struct'} onMouseDown={md(() => setOpen(open === g.id ? null : g.id))}>
+                <button className={open === g.id ? 'eq-struct on' : 'eq-struct'} onMouseDown={md(() => toggleGallery(g.id))}>
                   <span className="eq-struct-icon">
                     <MathView row={g.icon} display={g.id === 'large'} />
                   </span>
@@ -696,7 +740,7 @@ function Ribbon() {
                   </span>
                 </button>
                 {open === g.id && (
-                  <div className="eq-gallery">
+                  <div className="eq-gallery" ref={galleryRef}>
                     <div className="eq-gallery-title">{g.label}</div>
                     <div className="eq-gallery-grid">
                       {g.items.map((it) => (
@@ -747,10 +791,15 @@ function Zone({ s }: { s: Session }) {
       const below = r.bottom + 8 + h <= window.innerHeight - 8 || r.top - h - 8 < 8;
       place.current = { below, left: Math.max(8, Math.min(r.left, window.innerWidth - w - 8)) };
     }
-    const top = place.current.below ? r.bottom + 8 : r.top - h - 8;
+    // kept on screen even as tall matrices and fractions make the zone grow
+    const top = Math.max(8, Math.min(place.current.below ? r.bottom + 8 : r.top - h - 8, window.innerHeight - h - 8));
     const left = Math.max(8, Math.min(place.current.left, window.innerWidth - w - 8));
     el.style.top = `${top}px`;
     el.style.left = `${left}px`;
+  });
+  useRegisterPopups(() => {
+    setMenu(false);
+    return menu;
   });
   const toggleDisplay = () => {
     s.display = !s.display;
@@ -767,16 +816,30 @@ function Zone({ s }: { s: Session }) {
     if (sess.len) sess.el.setSelectionRange(sess.start + open, sess.start + sess.len - open);
   };
   return (
-    <div ref={ref} className="eq-pop" onMouseDown={md(() => setMenu(false))}>
+    <div
+      ref={ref}
+      className="eq-pop"
+      onMouseDown={md(() => {
+        setMenu(false);
+        closePopups();
+      })}
+    >
       <Ribbon />
       <div className={s.display ? 'eq-zone eq-zone-display' : 'eq-zone'}>
         <span className="eq-handle" title="Equation">
           ⋮⋮
         </span>
-        <div className="eq-content" style={{ fontSize: size }} onMouseDown={md(() => (s.ed.end(), emit()))}>
+        <div className="eq-content" style={{ fontSize: size }} onMouseDown={md(() => (closePopups(), s.ed.end(), emit()))}>
           <MathView row={s.ed.root} ed={s.ed} display={s.display} />
         </div>
-        <button className="eq-options" title="Equation Options" onMouseDown={md(() => setMenu(!menu))}>
+        <button
+          className="eq-options"
+          title="Equation Options"
+          onMouseDown={md(() => {
+            closePopups();
+            setMenu(!menu);
+          })}
+        >
           ▾
         </button>
         {menu && (

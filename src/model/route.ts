@@ -193,37 +193,43 @@ export function routeLeg(obs: RouteObstacles, from: Point, to: Point, opts: Rout
   const N = W * H * 4;
   const best = new Float64Array(N).fill(Infinity);
   const parent = new Int32Array(N).fill(-1);
+  // a binary min-heap of states with their priorities kept alongside: re-pushing a state at a
+  // better cost must not rewrite the priority of its stale copy already in the heap
   const heap: number[] = [];
-  const fOf = new Float64Array(N);
+  const heapF: number[] = [];
   const closed = new Uint8Array(N);
   const hOf = (c: number) => Math.abs(xs[c % W] - to.x) + Math.abs(ys[Math.floor(c / W)] - to.y);
   const push = (s: number, f: number) => {
-    fOf[s] = f;
     heap.push(s);
+    heapF.push(f);
     let i = heap.length - 1;
     while (i > 0) {
       const p = (i - 1) >> 1;
-      if (fOf[heap[p]] <= f) break;
+      if (heapF[p] <= f) break;
       heap[i] = heap[p];
+      heapF[i] = heapF[p];
       i = p;
     }
     heap[i] = s;
+    heapF[i] = f;
   };
   const pop = () => {
     const top = heap[0];
     const last = heap.pop()!;
+    const f = heapF.pop()!;
     if (heap.length) {
       let i = 0;
-      const f = fOf[last];
       for (;;) {
         let c = 2 * i + 1;
         if (c >= heap.length) break;
-        if (c + 1 < heap.length && fOf[heap[c + 1]] < fOf[heap[c]]) c++;
-        if (fOf[heap[c]] >= f) break;
+        if (c + 1 < heap.length && heapF[c + 1] < heapF[c]) c++;
+        if (heapF[c] >= f) break;
         heap[i] = heap[c];
+        heapF[i] = heapF[c];
         i = c;
       }
       heap[i] = last;
+      heapF[i] = f;
     }
     return top;
   };

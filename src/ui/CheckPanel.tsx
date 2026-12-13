@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { ERC_RULES, runErc, splitIgnored, type ErcIssue, type ErcRule } from '../model/erc';
 import type { CircuitDoc } from '../model/types';
 import * as A from '../store/actions';
-import { goToItems, mutate, select, set, useStore } from '../store/store';
+import { goToItems, mutate, readOnly, select, set, useStore } from '../store/store';
 import { useSettledDoc } from './useSettledDoc';
 
 /** One rule check per document, shared by the tab badge, the panel and the canvas markers. */
@@ -52,6 +52,8 @@ export function CheckPanel() {
   const [only, setOnly] = useState<'all' | 'error'>('all');
   const [closed, setClosed] = useState<Set<ErcRule>>(new Set());
   const [ignoredOpen, setIgnoredOpen] = useState(false);
+  // ignoring / restoring findings changes the document, so View mode just reads them
+  const ro = useStore(readOnly);
   useEffect(() => () => set({ layerHover: [] }), []);
 
   const shown = only === 'error' ? issues.filter((i) => i.severity === 'error') : issues;
@@ -123,7 +125,7 @@ export function CheckPanel() {
                       {i.severity === 'error' ? <OctagonAlert size={13} /> : <AlertTriangle size={13} />}
                       <span>{i.message}</span>
                     </button>
-                    <button
+                    {!ro && <button
                       className="check-ignore"
                       title="Ignore this finding"
                       onClick={(e) => {
@@ -135,7 +137,7 @@ export function CheckPanel() {
                       onMouseLeave={() => set({ layerHover: [] })}
                     >
                       <EyeOff size={13} />
-                    </button>
+                    </button>}
                   </div>
                 ))}
             </section>
@@ -153,7 +155,7 @@ export function CheckPanel() {
                 {ignoredOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
                 <span className="check-group-title">Ignored ({ignored.length})</span>
               </button>
-              {ignoredOpen && (
+              {ignoredOpen && !ro && (
                 <button className="chip restore-all" title="Restore all ignored findings" onClick={restoreAll}>
                   Restore all
                 </button>
@@ -172,7 +174,7 @@ export function CheckPanel() {
                     {i.severity === 'error' ? <OctagonAlert size={13} /> : <AlertTriangle size={13} />}
                     <span>{i.message}</span>
                   </button>
-                  <button
+                  {!ro && <button
                     className="check-ignore"
                     title="Restore this finding"
                     onClick={(e) => {
@@ -181,7 +183,7 @@ export function CheckPanel() {
                     }}
                   >
                     <Eye size={13} />
-                  </button>
+                  </button>}
                 </div>
               ))}
           </section>

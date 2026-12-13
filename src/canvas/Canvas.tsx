@@ -18,7 +18,7 @@ import { routeObstacles } from '../model/route';
 import { runAreaExport } from '../io/fileActions';
 import { importDroppedFiles } from '../io/importFiles';
 import * as A from '../store/actions';
-import { S, toolPreset, beginGesture, endGesture, gestureBaseDoc, gestureUpdate, inGesture, mutate, readOnly, rebaseGesture, select, set, toast, useStore, useViewDoc, vdoc, withGestureMutate } from '../store/store';
+import { S, gestureAbortHook, toolPreset, beginGesture, endGesture, gestureBaseDoc, gestureUpdate, inGesture, mutate, readOnly, rebaseGesture, select, set, toast, useStore, useViewDoc, vdoc, withGestureMutate } from '../store/store';
 import { viewDoc } from '../model/pages';
 import { pageCrossRefs } from '../model/pageRefs';
 import { alignAnchors, alignMove, rectPoints, spaceMove, type AlignIndex, type Guide, type SpaceGuide } from '../model/align';
@@ -84,7 +84,7 @@ type Gesture =
   | { kind: 'move'; start: Point; ids: Set<string>; moved: boolean; client: Point; detach: boolean; dx: number; dy: number; pick?: string; floating?: boolean; rejoin?: boolean }
   /** `postureSet`: the bend direction was flipped by hand, so the pointer no longer picks it. */
   /** `angled`: a clicked vertex already has a diagonal, so the wire keeps them (straight-routed) whatever the angle mode. */
-  | { kind: 'wire'; start: Target; pts: Point[]; hFirst: boolean; fromDrag: boolean; downClient: Point; cur: Target; dragging: boolean; postureSet?: boolean; angled?: boolean }
+  | { kind: 'wire'; start: Target; pts: Point[]; hFirst: boolean; fromDrag: boolean; downClient: Point; cur: Target; dragging: boolean; postureSet?: boolean; postureLocked?: boolean; angled?: boolean }
   /** `pick`: a click without a drag selects this item instead (the next one down under the pointer). */
   | { kind: 'segment'; wire: string; seg: number; base: Point[]; start: Point; moved: boolean; pick?: string }
   | { kind: 'endpoint'; wire: string; end: 'a' | 'b'; cur: Target; moved: boolean }
@@ -192,9 +192,12 @@ export function Canvas() {
   const selection = useStore((s) => s.selection);
   const wirePart = useStore((s) => s.wirePart);
   const tool = useStore((s) => s.tool);
+  /** View mode or a view-only session: no edit handles, no edit cursors. */
+  const ro = useStore((s) => readOnly(s));
   const placing = useStore((s) => s.placing);
   /** The symbol editor page is open (its outline and pins get guides). */
   const symbolMode = useStore((s) => !!s.symbolSession);
+  const page = useStore((s) => s.page);
   const highlight = useStore((s) => s.highlight);
   const presenting = useExplain((s) => s.presenting !== null);
   const pointerOnCanvas = useStore((s) => s.pointerOnCanvas);
@@ -685,7 +688,7 @@ export function Canvas() {
   const groupHandles = (): Point[] => {
     const sel = S().selection;
     const d = vdoc();
-    if (S().tool !== 'select' || S().placing || sel.length < 2 || !sel.some((id) => d.items[id]?.type === 'component' && !d.items[id].locked)) return [];
+    if (readOnly() || S().tool !== 'select' || S().placing || sel.length < 2 || !sel.some((id) => d.items[id]?.type === 'component' && !d.items[id].locked)) return [];
     const b = unionBounds(d, sel);
     if (!b) return [];
     const o = 6;
@@ -747,7 +750,7 @@ export function Canvas() {
 
   /** The round rotation handle on a short stalk above a lone shape's top edge (turning with the shape). */
   const rotHandle = (s: ShapeItem): { at: Point; foot: Point } | null => {
-    if (!HANDLE_ROT_KINDS.has(s.kind) || s.locked || S().tool !== 'select') return null;
+    if (!HANDLE_ROT_KINDS.has(s.kind) || s.locked || S().tool !== 'select' || readOnly()) return null;
     const b = shapeBox(s);
     const foot = { x: b.x + b.w / 2, y: b.y };
     return { foot: fromShapeFrame(s, foot), at: fromShapeFrame(s, { x: foot.x, y: b.y - 22 / view.zoom }) };
@@ -1190,6 +1193,29 @@ export function Canvas() {
     set({ wirePart: null });
   };
 
+  // another page (or the symbol page opening / closing) takes the drawing away from under a drag or
+  // an inline editor: drop them, so nothing is left blocking the canvas or editing items not shown
+  const shownPage = useRef({ page, symbolMode });
+  useEffect(() => {
+    const was = shownPage.current;
+    if (was.page === page && was.symbolMode === symbolMode) return;
+    shownPage.current = { page, symbolMode };
+    abortGesture();
+    setEditingText(null);
+    setEditingLabel(null);
+    setRenamingGroup(null);
+    setHotMenu(null);
+    setQuickId(null);
+  }, [page, symbolMode]);
+
+  // undo / redo dropped the store side of a drag: let go of it here too
+  useEffect(() => {
+    gestureAbortHook.run = () => abortGesture();
+    return () => {
+      gestureAbortHook.run = null;
+    };
+  });
+
   /* ---------------------------- keyboard ---------------------------- */
 
   useEffect(() => {
@@ -1287,7 +1313,10 @@ export function Canvas() {
       moveRef.current?.({ ...lastMove.current, buttons: 1, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey } as unknown as React.PointerEvent);
     };
     const down = (e: KeyboardEvent) => {
-      if (e.code === 'Space' && !isTyping(e) && !gRef.current) {
+      // Space+drag pans, also mid-way through a click-by-click polygon or path (Space means nothing
+      // else there), but not while a dialog has the keyboard
+      const g = gRef.current;
+      if (e.code === 'Space' && !isTyping(e) && !S().dialog && (!g || g.kind === 'polygon' || g.kind === 'path' || g.kind === 'arm')) {
         setSpaceDown(true);
       }
       remod(e);
@@ -1322,6 +1351,15 @@ export function Canvas() {
   };
 
   const onPointerDown = (e: React.PointerEvent) => {
+    // a field being typed in elsewhere (the Inspector) commits on blur: blur it now, before a
+    // gesture starts and locks edits out, so what was typed is not lost
+    const active = document.activeElement;
+    if (
+      active instanceof HTMLElement &&
+      (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT' || active.isContentEditable) &&
+      !wrapRef.current?.contains(active)
+    )
+      active.blur();
     if (editingText || editingLabel || renamingGroup) return;
     // a press belongs to the canvas: tuck the hover card away at once
     cancelQuickHide();
@@ -1418,7 +1456,7 @@ export function Canvas() {
         return;
       }
       const angled = g.angled || pts.some((p, i) => i > 0 && isDiagonal(pts[i - 1], p));
-      setGesture({ ...g, pts: committed, hFirst: nextHFirst(pts), cur: t, postureSet: false, angled });
+      setGesture({ ...g, pts: committed, hFirst: nextHFirst(pts), cur: t, postureSet: false, postureLocked: false, angled });
       return;
     }
 
@@ -1558,7 +1596,7 @@ export function Canvas() {
       setGesture({ kind: 'groupScale', ids, pivot, d0: Math.max(1, dist(w, pivot)) });
       return;
     }
-    if (singleComp && !singleComp.locked && compHandles(singleComp).some((h) => dist(h, w) < 7 / v.zoom)) {
+    if (!readOnly() && singleComp && !singleComp.locked && compHandles(singleComp).some((h) => dist(h, w) < 7 / v.zoom)) {
       beginGesture();
       setGesture({ kind: 'scale', id: singleComp.id, base: singleComp.scale ?? 1, d0: Math.max(1, dist(w, singleComp)) });
       return;
@@ -1580,7 +1618,7 @@ export function Canvas() {
       setGesture({ kind: 'shapeTitle', id: singleShape.id, start: w, base: { dx: singleShape.textDx ?? 0, dy: singleShape.textDy ?? 0 } });
       return;
     }
-    const ch = singleShape && !singleShape.locked && isConnector(singleShape) ? connHandleAt(singleShape, w) : null;
+    const ch = singleShape && !singleShape.locked && !readOnly() && isConnector(singleShape) ? connHandleAt(singleShape, w) : null;
     if (singleShape && ch) {
       const id = singleShape.id;
       if (ch.part === 'bend' && (isDouble || e.shiftKey)) {
@@ -1612,7 +1650,7 @@ export function Canvas() {
       setGesture({ kind: 'conn', id, part: ch.part, idx: ch.idx, moved: false, glue: null });
       return;
     }
-    if (singleShape && !singleShape.locked) {
+    if (singleShape && !singleShape.locked && !readOnly()) {
       const hh = shapeHandles(singleShape).find((h) => dist(h.p, w) < 7 / v.zoom);
       if (hh) {
         beginGesture();
@@ -1620,7 +1658,7 @@ export function Canvas() {
         return;
       }
     }
-    if (singleWire && !singleWire.locked) {
+    if (singleWire && !singleWire.locked && !readOnly()) {
       const pts = data.polys.get(singleWire.id) ?? [];
       if (pts.length >= 2) {
         const end = dist(pts[0], w) < 7 / v.zoom ? 'a' : dist(pts[pts.length - 1], w) < 7 / v.zoom ? 'b' : null;
@@ -1633,20 +1671,36 @@ export function Canvas() {
     }
     // the move tool moves: pressing a pin grabs its part; Alt-drag from a pin draws a wire (as Alt-drag on a wire branches)
     const pi = findPort(w);
-    if (pi && !e.shiftKey && !e.ctrlKey && !e.metaKey && !isDouble) {
+    // another unlocked part or shape drawn in front of the pin is what the press is on
+    const front = pi ? hitItems(w)[0] : undefined;
+    const frontItem = front && front !== pi?.comp ? vdoc().items[front] : undefined;
+    const covered = !!frontItem && !frontItem.locked && frontItem.type !== 'wire' && frontItem.type !== 'junction';
+    if (pi && !e.shiftKey && !e.ctrlKey && !e.metaKey && !isDouble && (!covered || e.altKey)) {
       const portItem = vdoc().items[pi.comp];
       if (portItem && !portItem.locked) {
         if (e.altKey) {
           startWire({ kind: 'port', comp: pi.comp, port: pi.port, pt: pi.pt, dir: portDir(pi) }, true, client);
           return;
         }
+        const inMulti = selSet.has(pi.comp) && S().selection.length > 1;
         if (!selSet.has(pi.comp)) select([pi.comp]);
         beginGesture();
-        setGesture(moveGesture(S().selection, w, client));
+        // as on its body: a click (no drag) on a pin of a part in a multi-selection narrows it to that part
+        setGesture(moveGesture(S().selection, w, client, inMulti ? pi.comp : undefined));
         return;
       }
     }
     const wireLabel = tool === 'select' ? hitWireLabel(w) : null;
+    if (wireLabel && isDouble) {
+      // a double-click on a wire's name edits it
+      select([wireLabel]);
+      if (!readOnly()) focusValueField();
+      return;
+    }
+    if (wireLabel && (e.shiftKey || e.ctrlKey || e.metaKey)) {
+      select([wireLabel], 'toggle');
+      return;
+    }
     if (wireLabel) {
       // other wires of the net that carry a label of their own are not landing spots; only
       // physically connected wires qualify (same-label wires elsewhere join the net by name)
@@ -1915,9 +1969,12 @@ export function Canvas() {
         const oy = w.y - anchor.y;
         const r = Math.max(Math.abs(ox), Math.abs(oy));
         // at 45°: heading off along an axis runs straight first, heading off diagonally starts with the diagonal
-        const fresh = !g.postureSet && r > grid * 0.3 && r <= grid * 1.5;
+        // a fast first move can land past the lock distance in one frame: the posture is still read
+        // from it (and locked at once), not left at its default
+        const fresh = !g.postureSet && (!g.postureLocked || r <= grid * 1.5) && r > grid * 0.3;
         const hFirst = !fresh ? g.hFirst : S().prefs.wireAngle === '45' ? Math.min(Math.abs(ox), Math.abs(oy)) < r * 0.4 : Math.abs(ox) >= Math.abs(oy);
-        setGesture({ ...g, cur, dragging, hFirst });
+        const postureLocked = fresh ? r > grid * 1.5 : g.postureLocked;
+        setGesture({ ...g, cur, dragging, hFirst, postureLocked });
         break;
       }
       case 'segment': {
@@ -2319,8 +2376,13 @@ export function Canvas() {
         if (g.fromDrag && g.dragging) {
           const t = findTarget(w);
           const moved = dist(g.start.pt, t.pt) >= grid;
-          if (moved) commitWire(g, t);
-          setGesture(null);
+          if (moved) {
+            commitWire(g, t);
+            setGesture(null);
+          }
+          // a little hand jitter (zoomed far in) that never left the start point is a click:
+          // go on click by click instead of dropping the wire
+          else setGesture({ ...g, fromDrag: false, dragging: false });
         } else if (g.fromDrag) {
           // released without dragging: continue in click-to-click mode
           setGesture({ ...g, fromDrag: false });
@@ -2422,6 +2484,11 @@ export function Canvas() {
     // a right click while a button is still dragging something leaves the drag (and the selection) alone
     const dragging = !!g0 && g0.kind !== 'arm' && g0.kind !== 'polygon' && !(g0.kind === 'wire' && !g0.fromDrag) && !(g0.kind === 'path' && !g0.drag);
     if (dragging && mousePressed.current) return;
+    // a polygon or path being clicked out (or a move armed) is cancelled, not left behind the menu
+    if (g0?.kind === 'polygon' || g0?.kind === 'path' || g0?.kind === 'arm') {
+      abortGesture();
+      return;
+    }
     if (g0?.kind === 'wire') {
       // Cadence: the right button flips which way the wire bends; elsewhere it cancels the wire
       if (S().prefs.shortcuts === 'cadence') setGesture({ ...g0, hFirst: !g0.hFirst, postureSet: true });
@@ -2438,8 +2505,15 @@ export function Canvas() {
     const w = toWorldPt(e.clientX, e.clientY);
     const hit = hitItem(w);
     if (hit && !selSet.has(hit)) select([hit]);
-    if (!hit) set({ selection: [] });
-    set({ contextMenu: { x: e.clientX, y: e.clientY, world: w, target: hit } });
+    let target = hit;
+    if (!hit) {
+      // empty space inside a multi-selection's box keeps it, and offers its menu (group, align, copy, delete…)
+      const sel = S().selection;
+      const inBox = sel.length > 1 ? unionBounds(vdoc(), sel) : null;
+      if (inBox && pointInRect(w, inBox, 4 / S().view.zoom)) target = sel[0];
+      else set({ selection: [] });
+    }
+    set({ contextMenu: { x: e.clientX, y: e.clientY, world: w, target } });
   };
 
   const onDrop = (e: React.DragEvent) => {
@@ -2491,18 +2565,58 @@ export function Canvas() {
   })();
   // a lone wire shows its box too: pressing anywhere inside moves the whole wire
   const selectionBounds = selection.length > 1 || doc.items[selection[0]]?.type === 'wire' ? unionBounds(doc, selection) : null;
-  const overScale = g?.kind === 'scale' || g?.kind === 'groupScale' || (tool === 'select' && !g && !placing && groupHandles().some((h) => dist(h, cursor) < 7 / z)) || (tool === 'select' && !g && !placing && !!singleComp && !singleComp.locked && compHandles(singleComp).some((h) => dist(h, cursor) < 7 / z));
-  const overBadge = tool === 'select' && !g && !placing && selection.some((id) => doc.items[id]?.locked) && lockBadgeAt(cursor) !== null;
-  const overRot = g?.kind === 'rotate' || (tool === 'select' && !g && !placing && !!singleShape && (() => {
+  // which corner handle the pointer is on (or, mid-scale, which way it pulls): its resize cursor
+  const cornerCursor = (i: number) => (i === 0 || i === 2 ? 'nwse-resize' : 'nesw-resize');
+  const scaleCursor: string | null = (() => {
+    if (ro) return null;
+    if (g?.kind === 'groupScale' || g?.kind === 'scale') {
+      const c = g.kind === 'groupScale' ? g.pivot : (doc.items[g.id] as ComponentItem | undefined) ?? cursor;
+      return (cursor.x - c.x) * (cursor.y - c.y) >= 0 ? 'nwse-resize' : 'nesw-resize';
+    }
+    if (tool !== 'select' || g || placing) return null;
+    const gi = groupHandles().findIndex((h) => dist(h, cursor) < 7 / z);
+    if (gi >= 0) return cornerCursor(gi);
+    const ci = singleComp && !singleComp.locked ? compHandles(singleComp).findIndex((h) => dist(h, cursor) < 7 / z) : -1;
+    return ci >= 0 ? cornerCursor(ci) : null;
+  })();
+  const overScale = !!scaleCursor;
+  const overBadge = !ro && tool === 'select' && !g && !placing && selection.some((id) => doc.items[id]?.locked) && lockBadgeAt(cursor) !== null;
+  const overRot = !ro && (g?.kind === 'rotate' || (tool === 'select' && !g && !placing && !!singleShape && (() => {
     const rh = rotHandle(singleShape);
     return !!rh && dist(rh.at, cursor) < 7 / z;
-  })());
+  })()));
+  /** Cursor over (or dragging) a shape's resize handle, a connector or wire end, or a draggable label. */
+  const handleCursor: string | null = (() => {
+    if (ro) return null;
+    if (g?.kind === 'resize') {
+      const s = doc.items[g.id];
+      return s?.type === 'shape' ? resizeCursor(s, g.handle) : null;
+    }
+    if (g?.kind === 'conn' || g?.kind === 'endpoint' || g?.kind === 'label' || g?.kind === 'wireLabel') return 'move';
+    if (tool !== 'select' || g || placing) return null;
+    if (singleShape && !singleShape.locked) {
+      if (isConnector(singleShape)) {
+        if (connHandleAt(singleShape, cursor)) return 'move';
+      } else if (!(singleShape.id === editingText && singleShape.kind === 'text')) {
+        const hh = shapeHandles(singleShape).find((h) => dist(h.p, cursor) < 7 / z);
+        if (hh) return resizeCursor(singleShape, hh.h);
+      }
+    }
+    if (singleWire && !singleWire.locked) {
+      const pts = data.polys.get(singleWire.id) ?? [];
+      if (pts.length >= 2 && (dist(pts[0], cursor) < 7 / z || dist(pts[pts.length - 1], cursor) < 7 / z)) return 'move';
+    }
+    if (pointerOnCanvas && (hitWireLabel(cursor) || hitLabel(cursor))) return 'grab';
+    return null;
+  })();
   const cursorStyle: string = overScale
-    ? 'nwse-resize'
+    ? scaleCursor!
     : overRot
       ? g?.kind === 'rotate' ? 'grabbing' : 'grab'
     : overBadge
       ? 'pointer'
+    : handleCursor && !(g?.kind === 'pan' || spaceDown || tool === 'pan')
+      ? handleCursor
     : g?.kind === 'pan' || spaceDown || tool === 'pan'
       ? g?.kind === 'pan'
         ? 'grabbing'
@@ -2579,8 +2693,9 @@ export function Canvas() {
         clearHotTimer('open');
         setHotPending(null);
         if (hotMenu) scheduleHotClose();
+        // the hover card's colour picker (an OS window) is open: the card stays until it is done
+        if (quickHold.current) return;
         cancelQuickHide();
-        quickHold.current = false;
         setQuickId(null);
       }}
       onContextMenu={onContextMenu}
@@ -2691,12 +2806,14 @@ export function Canvas() {
           ))}
           {singleComp &&
             !singleComp.locked &&
+            !ro &&
             tool === 'select' &&
             compHandles(singleComp).map((h, i) => (
               <rect key={i} x={h.x - 4 / z} y={h.y - 4 / z} width={8 / z} height={8 / z} rx={2 / z} className="handle scale-handle" strokeWidth={1.5 / z} />
             ))}
           {singleShape &&
             !singleShape.locked &&
+            !ro &&
             !(singleShape.id === editingText && singleShape.kind === 'text') &&
             !(tool === 'node' && singleShape.kind === 'polygon') &&
             !(tool === 'select' && isConnector(singleShape)) &&
@@ -2720,6 +2837,7 @@ export function Canvas() {
             })()}
           {singleShape &&
             !singleShape.locked &&
+            !ro &&
             tool === 'select' &&
             isConnector(singleShape) &&
             (() => {
@@ -2838,6 +2956,8 @@ export function Canvas() {
             });
             })()}
           {singleWire &&
+            !singleWire.locked &&
+            !ro &&
             tool !== 'node' &&
             (() => {
               const pts = data.polys.get(singleWire.id) ?? [];
@@ -3239,6 +3359,17 @@ function HoverOutline({ doc, id, polys, z }: { doc: CircuitDoc; id: string; poly
 }
 
 /** Where a selected locked item's lock badge sits: just off its top-right corner, a constant size on screen. */
+const RESIZE_CURSORS = ['ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize'] as const;
+const HANDLE_ANGLE: Partial<Record<Handle, number>> = { e: 0, se: 45, s: 90, sw: 135, w: 180, nw: 225, n: 270, ne: 315 };
+
+/** The resize cursor pointing the way a shape's handle pulls, turned with the shape; connector / callout ends move. */
+function resizeCursor(s: ShapeItem, h: Handle): string {
+  const a = HANDLE_ANGLE[h];
+  if (a === undefined) return 'move';
+  const deg = (((a + shapeRot(s)) % 180) + 180) % 180;
+  return RESIZE_CURSORS[Math.round(deg / 45) % 4];
+}
+
 function lockBadge(doc: CircuitDoc, id: string, z: number): Rect | null {
   const it = doc.items[id];
   if (!it?.locked) return null;
@@ -3321,6 +3452,12 @@ function TextEditor({ id, fresh, onDone }: { id: string; fresh: { before: Circui
     return () => clearTimeout(t);
   }, []);
   useFitHeight(ref);
+  // the text went away under the editor (undone, deleted by someone else): close it, or the
+  // canvas would stay waiting on an editor that is not there
+  const gone = !it;
+  useEffect(() => {
+    if (gone) onDone();
+  }, [gone]);
   if (!it) return null;
   const isText = it.kind === 'text';
   const size = textSize(it);
@@ -3394,10 +3531,9 @@ function TextEditor({ id, fresh, onDone }: { id: string; fresh: { before: Circui
       onBlur={commit}
       onKeyDown={(e) => {
         e.stopPropagation();
-        if (e.key === 'Escape') {
-          if (value === (it.text ?? '')) cancel();
-          else commit();
-        } else if (e.key === 'Enter' && !e.shiftKey) {
+        // Esc cancels, as in the other inline editors: the typing is dropped (and a text just placed goes again)
+        if (e.key === 'Escape') cancel();
+        else if (e.key === 'Enter' && !e.shiftKey) {
           // Enter finishes; Shift+Enter starts a new line
           e.preventDefault();
           commit();
@@ -3440,6 +3576,10 @@ function GroupNameEditor({ gid, onDone }: { gid: string; onDone: () => void }) {
     }, 0);
     return () => clearTimeout(t);
   }, []);
+  const gone = !g;
+  useEffect(() => {
+    if (gone) onDone();
+  }, [gone]);
   if (!g) return null;
   const commit = () => {
     if (done.current) return;
@@ -3485,6 +3625,10 @@ function LabelEditor({ id, which, onDone }: { id: string; which: 'ref' | 'value'
     return () => clearTimeout(t);
   }, []);
   useFitHeight(ref);
+  const gone = !c || !labelLayout(c, instanceSymbol(doc, c))[which];
+  useEffect(() => {
+    if (gone) onDone();
+  }, [gone]);
   if (!c) return null;
   const def = instanceSymbol(doc, c);
   const at = labelLayout(c, def)[which];

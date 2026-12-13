@@ -37,6 +37,7 @@ import { SymbolPopup, anchorOf, type SymbolPopupState } from './SymbolHover';
 import { VideoDialog } from './VideoDialog';
 import { placeHere } from './dragState';
 import { matchRanges, matchScore, pushRecent, queryWords } from './paletteSearch';
+import { useModalOpen } from './modalState';
 
 /** The first key bound to a command, in this platform's spelling. */
 const keyOf = (id: string) => prettyKey(keysFor(id)[0] ?? '');
@@ -69,6 +70,8 @@ export function Modal({
   ariaLabel?: string;
 }) {
   const box = useRef<HTMLDivElement>(null);
+  // the app's shortcuts stay out of the way while any modal is open
+  useModalOpen();
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
       if (recordingKey) return;
@@ -86,10 +89,16 @@ export function Modal({
         return;
       }
       if (e.key === 'Escape') {
-        e.stopPropagation();
         const t = e.target as HTMLElement;
-        // Esc in a text field just leaves the field, unless this is a search dialog
-        if ((t.tagName === 'INPUT' || t.tagName === 'TEXTAREA') && !closeFromInput) return t.blur();
+        // Esc in a text field lets the field cancel/revert first (unless this is a search dialog),
+        // then leaves the field if it didn't blur itself
+        if ((t.tagName === 'INPUT' || t.tagName === 'TEXTAREA') && !closeFromInput) {
+          queueMicrotask(() => {
+            if (document.activeElement === t) t.blur();
+          });
+          return;
+        }
+        e.stopPropagation();
         if (onEscape?.()) return;
         onClose();
       }
@@ -198,8 +207,11 @@ export function CommandPalette() {
     closeTimer.current = setTimeout(() => setPreview((p) => (p && !p.pinned ? null : p)), 200);
   };
   useEffect(() => () => clearClose(), []);
-  const syms = useMemo(() => librarySymbols({ symbols: docSymbols }), [docSymbols]);
+  const ro = useStore(readOnly);
+  // nothing can be placed while the circuit is read-only
+  const syms = useMemo(() => (ro ? [] : librarySymbols({ symbols: docSymbols })), [docSymbols, ro]);
   const words = useMemo(() => queryWords(q), [q]);
+  const inputRef = useRef<HTMLInputElement>(null);
   const sections = useMemo<PaletteSection[]>(() => {
     const cmds = at ? [] : COMMANDS.filter((c) => !c.when || c.when());
     if (at && !words.length) {
@@ -307,11 +319,12 @@ export function CommandPalette() {
   };
   let n = -1;
   return (
-    <Modal onClose={close} width={640} className="palette" closeFromInput ariaLabel="Command palette">
+    <Modal onClose={close} onEscape={() => (picker ? (setPicker(null), true) : false)} width={640} className="palette" closeFromInput ariaLabel="Command palette">
       <div className="palette-search">
         <Search size={17} />
         <input
           className="palette-input"
+          ref={inputRef}
           autoFocus
           placeholder={at ? 'Place a part here — type its name: “resistor”, “op amp”, “555”…' : 'Search commands and parts — “rotate”, “op amp”, “export png”…'}
           value={q}
@@ -321,6 +334,8 @@ export function CommandPalette() {
           aria-activedescendant={flat[idx] ? `palette-row-${idx}` : undefined}
           onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => {
+            // the pinned type picker owns the keys while it is open
+            if (picker) return;
             if (e.key === 'ArrowDown') {
               e.preventDefault();
               move(1);
@@ -337,7 +352,14 @@ export function CommandPalette() {
           }}
         />
         {q && (
-          <button className="palette-clear" onClick={() => setQ('')} aria-label="Clear search">
+          <button
+            className="palette-clear"
+            onClick={() => {
+              setQ('');
+              inputRef.current?.focus();
+            }}
+            aria-label="Clear search"
+          >
             <X size={14} />
           </button>
         )}
@@ -572,7 +594,13 @@ export function ShortcutsDialog({ editable = false }: { editable?: boolean }) {
       title={
         <>
           Keyboard shortcuts{' '}
-          <button className="link-btn" onClick={() => set({ dialog: 'settings' })}>
+          <button
+            className="link-btn"
+            onClick={() => {
+              settingsStart.tab = 'keys';
+              set({ dialog: 'settings' });
+            }}
+          >
             Customise…
           </button>
         </>
@@ -613,9 +641,13 @@ function Setting({ label, desc, children }: { label: string; desc?: string; chil
   );
 }
 
+/** The tab the next Settings dialog opens on ("Customise…" in the shortcut list goes straight to the keys). */
+const settingsStart: { tab: 'general' | 'keys' } = { tab: 'general' };
+
 export function SettingsDialog() {
   const prefs = useStore((s) => s.prefs);
-  const [tab, setTab] = useState<'general' | 'keys'>('general');
+  const [tab, setTab] = useState<'general' | 'keys'>(settingsStart.tab);
+  useEffect(() => void (settingsStart.tab = 'general'), []);
   return (
     <Modal title="Settings" onClose={close} width={760}>
       <div className="tabs inline">

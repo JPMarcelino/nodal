@@ -1,5 +1,5 @@
 import { ArrowLeft, Circle, Code2, Cpu, History, Layers, Pencil, Pin, Plus, Save, Square, Trash2, Triangle, Upload, Wand2 } from 'lucide-react';
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { SymbolBody, SymbolPreview } from '../canvas/SymbolGraphic';
 import { compileSource, parseDraw, parsePorts } from '../model/symbols/dsl';
 import { baseSymbols, getSymbol, variantDefs } from '../model/registry';
@@ -23,6 +23,7 @@ import {
 } from '../store/symbolSession';
 import { svgToPrims } from '../io/svgImport';
 import { Modal } from './Dialogs';
+import { useModalOpen } from './modalState';
 import { Field, NumberInput, Section, TextInput, shortcutHint } from './controls';
 
 /*
@@ -46,6 +47,33 @@ export function SymbolBar() {
   const [error, setError] = useState<string | null>(null);
   const [quickDismissed, setQuickDismissed] = useState(false);
   const pins = useMemo(() => pagePins(doc), [doc]);
+  // once anything has been drawn the start card stays gone, even when Undo empties the page again
+  useEffect(() => {
+    if (past > 0) setQuickDismissed(true);
+  }, [past]);
+  // the unsaved-changes question is a modal: Esc keeps editing, Tab stays inside it, no shortcut reaches the canvas behind
+  useModalOpen(confirm);
+  useEffect(() => {
+    if (!confirm) return;
+    const onKey = (e: KeyboardEvent) => {
+      e.stopImmediatePropagation();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setConfirm(false);
+      } else if (e.key === 'Tab') {
+        const all = [...document.querySelectorAll<HTMLElement>('.se-confirm button:not(:disabled)')];
+        if (!all.length) return e.preventDefault();
+        const inside = !!document.activeElement?.closest('.se-confirm');
+        const edge = e.shiftKey ? all[0] : all[all.length - 1];
+        if (!inside || document.activeElement === edge) {
+          e.preventDefault();
+          (e.shiftKey ? all[all.length - 1] : all[0]).focus();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [confirm]);
   // the tool rail and other overlays along the top of the canvas sit below the bar, however many rows it wraps to
   const barRef = useRef<HTMLDivElement>(null);
   // the room the bar has (side panels can float over the canvas): labels give way to icons as it narrows
@@ -126,7 +154,7 @@ export function SymbolBar() {
       <span className="grow" />
       {(error || problem) && <span className="symbol-bar-error">{problem ?? error}</span>}
       {meta.id && !meta.variantOf && (
-        <button className="secondary-btn" onClick={() => save(true)} title="Save as a new symbol, leaving the original as it was">
+        <button className="secondary-btn" onClick={() => save(true)} disabled={!!problem} title="Save as a new symbol, leaving the original as it was">
           <span className="sb-label">Save as </span>copy
         </button>
       )}
@@ -308,9 +336,14 @@ function SchematicPreview({ def, height = 170, refText, valueText }: { def: Symb
 }
 
 /** Generators that replace the page's drawing: chip builder, SVG import, symbol code. */
-function SymbolTools({ tab, setTab }: { tab: ToolTab; setTab: (t: ToolTab | null) => void }) {
+function SymbolTools({ tab, setTab: setTool }: { tab: ToolTab; setTab: (t: ToolTab | null) => void }) {
   const [err, setErr] = useState<string | null>(null);
-  const done = () => setTab(null);
+  const done = () => setTool(null);
+  // an error belongs to the tab it came from
+  const setTab = (t: ToolTab | null) => {
+    setErr(null);
+    setTool(t);
+  };
   return (
     <Modal title="Symbol generators" onClose={done} width={tab === 'chip' ? 880 : 760} className="symbol-editor">
       <div className="tabs inline">
@@ -937,7 +970,7 @@ export function ChipBuilder({ onBuild }: { onBuild: (b: { w: number; h: number; 
       <div className="gen-preview">
         <SchematicPreview def={preview} height={340} refText={`${prefix}1`} valueText={title || 'Value'} />
         {dupNames.length > 0 && <div className="error-note">Pin names repeat: {dupNames.join(', ')} — each pin needs its own name.</div>}
-        <button className="primary-btn gen-cta" onClick={() => onBuild(built)} disabled={!built.ports.length}>
+        <button className="primary-btn gen-cta" onClick={() => onBuild(built)} disabled={!built.ports.length || dupNames.length > 0}>
           <Wand2 size={14} /> Generate symbol
         </button>
         <span className="muted small gen-note">Replaces what is on the symbol page · Undo brings it back</span>

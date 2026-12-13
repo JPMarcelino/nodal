@@ -14,7 +14,7 @@ import { instanceSymbol } from './registry';
 import type { CircuitDoc, ComponentItem, Endpoint, Group, Item, LabelSide, LabelSpotName, Point, Rect, ShapeItem, WireItem } from './types';
 // label placement is shared with the renderer, so a turned part's labels land where they are drawn
 import { labelBox, labelLayout, labelLook } from './labels';
-import { adjustWireForMove, endpointInfo, wirePolyline } from './wires';
+import { adjustWireForMove, endpointInfo, pointAlong, projectAlong, wirePolyline } from './wires';
 import type { TouchTarget } from './hotspots';
 
 /** Deep copy that also works on immer drafts. */
@@ -66,7 +66,12 @@ function fractionAt(full: Point[], seg: number, along: number): number {
  */
 function moveLabelPast(w: WireItem, w2: WireItem, split: number) {
   const at = w.labelAt;
-  if (at === undefined || at <= split || split >= 1) return;
+  if (at === undefined) return;
+  if (at <= split || split >= 1) {
+    // still on the first piece: the same spot is a larger fraction of the shorter wire
+    w.labelAt = split > 0 ? Math.min(1, Math.max(0, at / split)) : 0;
+    return;
+  }
   for (const k of LABEL_FIELDS) (w2 as unknown as Record<string, unknown>)[k] = w[k];
   w2.labelAt = (at - split) / (1 - split);
   for (const k of LABEL_FIELDS) delete w[k];
@@ -470,6 +475,20 @@ function collapseWire(doc: CircuitDoc, w: WireItem): boolean {
 
 const sub = (a: Point, b: Point): Point => ({ x: a.x - b.x, y: a.y - b.y });
 
+function polyLength(pts: Point[]): number {
+  let n = 0;
+  for (let i = 1; i < pts.length; i++) n += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+  return n;
+}
+
+/** Keeps a wire's name drawn on the same spot after its route changed from `before` to `after`. */
+function keepLabelSpot(w: WireItem, before: Point[], after: Point[]) {
+  if (w.labelAt === undefined) return;
+  const at = pointAlong(before, w.labelAt);
+  const on = at && projectAlong(after, at.pt);
+  if (on) w.labelAt = on.t;
+}
+
 function mergeAtJunction(doc: CircuitDoc, jid: string, w1id: string, w2id: string): boolean {
   const w1 = doc.items[w1id] as WireItem;
   const w2 = doc.items[w2id] as WireItem;
@@ -487,11 +506,13 @@ function mergeAtJunction(doc: CircuitDoc, jid: string, w1id: string, w2id: strin
   let a1 = w1.a;
   let b2 = w2.b;
   // orient so that w1 ends at the junction and w2 starts there
-  if (refersTo(w1.a, jid)) {
+  const rev1 = refersTo(w1.a, jid);
+  const rev2 = refersTo(w2.b, jid);
+  if (rev1) {
     p1 = p1.reverse();
     a1 = w1.b;
   }
-  if (refersTo(w2.b, jid)) {
+  if (rev2) {
     p2 = p2.reverse();
     b2 = w2.a;
   }
@@ -503,8 +524,21 @@ function mergeAtJunction(doc: CircuitDoc, jid: string, w1id: string, w2id: strin
   }
   w1.a = a1;
   w1.b = b2;
-  // the joined wire keeps a name either half had
-  if (!w1.label && w2.label) for (const k of ['label', 'labelAt', 'labelSide', 'labelHidden', 'labelStyle'] as const) (w1 as unknown as Record<string, unknown>)[k] = w2[k];
+  // the joined wire keeps a name either half had, drawn where it was: its fraction along the
+  // joined run accounts for a reversed half and for the share of length each half has
+  const len1 = polyLength(p1);
+  const len2 = polyLength(p2);
+  const total = len1 + len2;
+  if (!w1.label && w2.label) {
+    for (const k of LABEL_FIELDS) (w1 as unknown as Record<string, unknown>)[k] = w2[k];
+    if (w2.labelAt !== undefined) {
+      const t2 = rev2 ? 1 - w2.labelAt : w2.labelAt;
+      w1.labelAt = total > 0 ? (len1 + t2 * len2) / total : 0.5;
+    }
+  } else if (w1.labelAt !== undefined) {
+    const t1 = rev1 ? 1 - w1.labelAt : w1.labelAt;
+    w1.labelAt = total > 0 ? (t1 * len1) / total : 0.5;
+  }
   setFullPolyline(w1, [...p1, ...p2.slice(1)]);
   // the polylines are already as drawn: joining a 45° / free wire must not square off its diagonals
   if (w1.routing === 'straight' || w2.routing === 'straight') w1.routing = 'straight';
@@ -554,7 +588,7 @@ export function deleteItems(doc: CircuitDoc, ids: Iterable<string>) {
  */
 export function deleteWirePart(doc: CircuitDoc, part: { wire: string; kind: 'node' | 'segment'; index: number }): void {
   const w = doc.items[part.wire] as WireItem | undefined;
-  if (!w || w.type !== 'wire') return;
+  if (!w || w.type !== 'wire' || w.locked) return;
   const full = wirePolyline(doc, w);
   const n = full.length - 1; // segment count
   if (n < 1) return;
@@ -581,10 +615,12 @@ export function deleteWirePart(doc: CircuitDoc, part: { wire: string; kind: 'nod
     const rest = full.slice(1);
     w.a = { kind: 'free', x: rest[0].x, y: rest[0].y };
     setFullPolyline(w, rest);
+    keepLabelSpot(w, full, rest);
   } else if (seg === n - 1) {
     const rest = full.slice(0, n);
     w.b = { kind: 'free', x: rest[rest.length - 1].x, y: rest[rest.length - 1].y };
     setFullPolyline(w, rest);
+    keepLabelSpot(w, full, rest);
   } else {
     const first = full.slice(0, seg + 1);
     const second = full.slice(seg + 1);
@@ -594,6 +630,13 @@ export function deleteWirePart(doc: CircuitDoc, part: { wire: string; kind: 'nod
       a: { kind: 'free', x: second[0].x, y: second[0].y },
       pts: simplify(second).slice(1, -1),
     };
+    // the name goes with the half it is drawn on, staying on the same spot
+    const spot = w.labelAt !== undefined ? pointAlong(full, w.labelAt)?.pt : undefined;
+    if (spot && (projectAlong(second, spot)?.d ?? Infinity) < (projectAlong(first, spot)?.d ?? Infinity)) {
+      for (const k of LABEL_FIELDS) (w2 as unknown as Record<string, unknown>)[k] = w[k];
+      for (const k of LABEL_FIELDS) delete w[k];
+      w2.labelAt = projectAlong(second, spot)!.t;
+    } else if (spot) w.labelAt = projectAlong(first, spot)!.t;
     w.b = { kind: 'free', x: first[first.length - 1].x, y: first[first.length - 1].y };
     setFullPolyline(w, first);
     doc.items[w2.id] = w2;
@@ -909,12 +952,13 @@ function transformWires(base: CircuitDoc, doc: CircuitDoc, ids: Set<string>, map
  * the ends on their pins follow, the bends next to them slide along, and a
  * wire left running through a turned part is routed around it.
  */
-export function followParts(base: CircuitDoc, doc: CircuitDoc, ids: Set<string>, reroute = true) {
+export function followParts(base: CircuitDoc, doc: CircuitDoc, ids: Set<string>, reroute = true, force = false) {
   const changed = new Set(
     [...ids].filter((id) => {
       const b = base.items[id];
       const it = doc.items[id];
-      return b?.type === 'component' && it?.type === 'component' && (b.x !== it.x || b.y !== it.y || b.rot !== it.rot || !!b.flipX !== !!it.flipX || (b.scale ?? 1) !== (it.scale ?? 1) || b.symbol !== it.symbol);
+      // `force`: the parts' symbol drawing itself changed (pins moved under the same symbol id)
+      return b?.type === 'component' && it?.type === 'component' && (force || b.x !== it.x || b.y !== it.y || b.rot !== it.rot || !!b.flipX !== !!it.flipX || (b.scale ?? 1) !== (it.scale ?? 1) || b.symbol !== it.symbol);
     }),
   );
   if (!changed.size) return;
@@ -945,13 +989,18 @@ function releaseGroupGlue(base: CircuitDoc, doc: CircuitDoc, ids: Set<string>, d
     if (!members.length || !members.every((id) => ids.has(id))) continue;
     const s = doc.items[b.id] as ShapeItem | undefined;
     if (!s) continue;
+    // glue to something moving along with the group (inside it, or selected too) holds
+    const moving = (id: string) => ids.has(id) && !base.items[id]?.locked;
+    const relFrom = !!b.from && !moving(b.from.id);
+    const relTo = !!b.to && !moving(b.to.id);
+    if (!relFrom && !relTo) continue;
     const p = resolveConnector(base, b);
     s.x = p.start.x + dx;
     s.y = p.start.y + dy;
     s.w = p.end.x - p.start.x;
     s.h = p.end.y - p.start.y;
-    delete s.from;
-    delete s.to;
+    if (relFrom) delete s.from;
+    if (relTo) delete s.to;
   }
 }
 
@@ -962,6 +1011,8 @@ function releaseGroupGlue(base: CircuitDoc, doc: CircuitDoc, ids: Set<string>, d
  */
 export function translateDetached(base: CircuitDoc, doc: CircuitDoc, ids: Set<string>, dx: number, dy: number) {
   const map = (p: Point) => ({ x: p.x + dx, y: p.y + dy });
+  // a locked item stays put even when selected
+  const moved = (id: string) => ids.has(id) && !base.items[id]?.locked;
   transformNonWires(base, doc, ids, map);
   // connectors are cut loose the same way: glued to something that moves while they stay, or the other way round
   for (const b of Object.values(base.items)) {
@@ -969,7 +1020,7 @@ export function translateDetached(base: CircuitDoc, doc: CircuitDoc, ids: Set<st
     const s = doc.items[b.id] as ShapeItem | undefined;
     if (!s) continue;
     const moves = ids.has(b.id);
-    const cut = (a: typeof b.from) => !!a && ids.has(a.id) !== moves;
+    const cut = (a: typeof b.from) => !!a && moved(a.id) !== moves;
     const from = cut(b.from);
     const to = cut(b.to);
     if (!from && !to) continue;
@@ -1002,12 +1053,12 @@ export function translateDetached(base: CircuitDoc, doc: CircuitDoc, ids: Set<st
       const mapped = full.map(map);
       w.pts = mapped.slice(1, -1);
       // ends stay connected only to things that move along with the wire
-      w.a = ownA && ids.has(ownA) ? b.a : { kind: 'free', ...mapped[0] };
-      w.b = ownB && ids.has(ownB) ? b.b : { kind: 'free', ...mapped[last] };
+      w.a = ownA && moved(ownA) ? b.a : { kind: 'free', ...mapped[0] };
+      w.b = ownB && moved(ownB) ? b.b : { kind: 'free', ...mapped[last] };
       continue;
     }
-    const cutA = !!ownA && ids.has(ownA);
-    const cutB = !!ownB && ids.has(ownB);
+    const cutA = !!ownA && moved(ownA);
+    const cutB = !!ownB && moved(ownB);
     if (!cutA && !cutB) continue;
     w.pts = full.slice(1, -1);
     if (cutA) w.a = { kind: 'free', ...full[0] };
@@ -1298,6 +1349,10 @@ export function extractFragment(doc: CircuitDoc, ids: Set<string>): Fragment {
     } else if (isConnector(c)) {
       // a connector keeps its ends glued only to things copied with it
       detachConnector(doc, c, { from: !!c.from && !all.has(c.from.id), to: !!c.to && !all.has(c.to.id) });
+    } else if (c.type === 'shape' && c.kind === 'callout' && c.anchor?.id && !all.has(c.anchor.id)) {
+      // a callout pointing at something left behind keeps pointing at the same spot
+      const at = calloutAnchor(doc, it as ShapeItem);
+      if (at) c.anchor = { dx: 0, dy: 0, x: at.x, y: at.y };
     }
     items.push(c);
   }
@@ -1379,6 +1434,8 @@ export function insertFragment(doc: CircuitDoc, frag: Fragment, dx: number, dy: 
       }
       if (it.type === 'shape' && it.anchor) {
         if (it.anchor.id && idMap.has(it.anchor.id)) it.anchor.id = idMap.get(it.anchor.id)!;
+        // a target that was not copied along would pin the copy's leader to the original
+        else if (it.anchor.id) it.anchor = { dx: 0, dy: 0, x: it.anchor.x, y: it.anchor.y };
         it.anchor.x += dx;
         it.anchor.y += dy;
       }

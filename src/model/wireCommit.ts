@@ -126,6 +126,8 @@ export function resolveWireEndpoint(doc: CircuitDoc, t: WireTarget, self?: strin
       }
       // already connected earlier in this same commit (a loop closing where it started)
       if (w[end].kind !== 'free') return w[end];
+      // a locked wire is never changed: the new end just rests on its free end
+      if (w.locked) return { kind: 'free', ...t.pt };
       const jid = uid('j');
       doc.items[jid] = { id: jid, type: 'junction', x: t.pt.x, y: t.pt.y, group: w.group };
       w.pts = wirePolyline(doc, w).slice(1, -1);
@@ -207,9 +209,15 @@ export function moveWireSegment(doc: CircuitDoc, wireId: string, base: Point[], 
   if (seg < 0 || seg >= base.length - 1) return false;
   const pts = base.map((p) => ({ ...p }));
   // a locked junction is an anchor: the segment drag keeps a stub at it rather
-  // than carrying the dot (and the wires on it) along
-  const jA = !!baseDoc && wire.a.kind === 'junction' && !baseDoc.items[wire.a.id]?.locked && seg === 0 ? wire.a.id : null;
-  const jB = !!baseDoc && wire.b.kind === 'junction' && !baseDoc.items[wire.b.id]?.locked && seg === base.length - 2 ? wire.b.id : null;
+  // than carrying the dot (and the wires on it) along; so is one holding a locked wire
+  const movable = (id: string) => {
+    if (!baseDoc || baseDoc.items[id]?.locked) return false;
+    for (const it of Object.values(baseDoc.items))
+      if (it.type === 'wire' && it.id !== wireId && it.locked && ((it.a.kind === 'junction' && it.a.id === id) || (it.b.kind === 'junction' && it.b.id === id))) return false;
+    return true;
+  };
+  const jA = wire.a.kind === 'junction' && seg === 0 && movable(wire.a.id) ? wire.a.id : null;
+  const jB = wire.b.kind === 'junction' && seg === base.length - 2 && movable(wire.b.id) ? wire.b.id : null;
   const freeA = wire.a.kind === 'free' || !!jA;
   const freeB = wire.b.kind === 'free' || !!jB;
   let s = seg;
@@ -224,22 +232,31 @@ export function moveWireSegment(doc: CircuitDoc, wireId: string, base: Point[], 
   if (wire.a.kind === 'free') wire.a = { kind: 'free', ...full[0] };
   if (wire.b.kind === 'free') wire.b = { kind: 'free', ...full[full.length - 1] };
   wire.pts = full.slice(1, -1);
-  for (const j of new Set([jA, jB])) if (j) moveJunction(doc, baseDoc!, j, dx, dy, wireId);
+  const movedJ = new Set([jA, jB].filter((j): j is string => !!j));
+  if (movedJ.size) moveJunctions(doc, baseDoc!, movedJ, dx, dy, wireId);
   return true;
 }
 
-/** Moves a junction by (dx, dy) from where it was in `baseDoc`; the other wires meeting there bend to follow. */
-function moveJunction(doc: CircuitDoc, baseDoc: CircuitDoc, id: string, dx: number, dy: number, except: string) {
-  const bj = baseDoc.items[id];
-  const j = doc.items[id];
-  if (bj?.type !== 'junction' || j?.type !== 'junction' || bj.locked || j.locked) return;
-  j.x = bj.x + dx;
-  j.y = bj.y + dy;
+/**
+ * Moves junctions by (dx, dy) from where they were in `baseDoc`; the other wires meeting there
+ * bend to follow. A wire between two of them is adjusted once, with both of its ends moving.
+ */
+function moveJunctions(doc: CircuitDoc, baseDoc: CircuitDoc, ids: Set<string>, dx: number, dy: number, except: string) {
+  const moved = new Set<string>();
+  for (const id of ids) {
+    const bj = baseDoc.items[id];
+    const j = doc.items[id];
+    if (bj?.type !== 'junction' || j?.type !== 'junction' || bj.locked || j.locked) continue;
+    j.x = bj.x + dx;
+    j.y = bj.y + dy;
+    moved.add(id);
+  }
+  if (!moved.size) return;
   const d = { x: dx, y: dy };
   for (const bw of Object.values(baseDoc.items)) {
     if (bw.type !== 'wire' || bw.id === except || bw.locked) continue;
-    const atA = bw.a.kind === 'junction' && bw.a.id === id;
-    const atB = bw.b.kind === 'junction' && bw.b.id === id;
+    const atA = bw.a.kind === 'junction' && moved.has(bw.a.id);
+    const atB = bw.b.kind === 'junction' && moved.has(bw.b.id);
     if (!atA && !atB) continue;
     const w = doc.items[bw.id] as WireItem | undefined;
     if (!w) continue;
@@ -256,7 +273,7 @@ function moveJunction(doc: CircuitDoc, baseDoc: CircuitDoc, id: string, dx: numb
  */
 export function reconnectWireEnd(doc: CircuitDoc, wireId: string, end: 'a' | 'b', target: WireTarget): boolean {
   const wire = doc.items[wireId] as WireItem | undefined;
-  if (!wire || wire.type !== 'wire') return false;
+  if (!wire || wire.type !== 'wire' || wire.locked) return false;
   const other = end === 'a' ? wire.b : wire.a;
   // dropping onto the wire's own other end would make a zero-length loop (also
   // when the target names that end as a wireEnd or the wire itself)

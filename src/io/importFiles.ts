@@ -4,7 +4,7 @@ import { previewGridFit, snapDrawing } from '../model/gridFit';
 import { docPages, pageItemIds, viewDoc } from '../model/pages';
 import { insertSvgDrawing, type SvgImportOptions } from '../model/svgDrawing';
 import type { CircuitDoc, Point, Rect } from '../model/types';
-import { S, mergeUserSymbols, mutate, readOnly, readOnlyNotice, toast } from '../store/store';
+import { S, mergeUserSymbols, mutate, readOnly, readOnlyNotice, set, toast, vdoc } from '../store/store';
 import { kicadToSymbols } from './kicadSymbols';
 import { askSvgImport } from '../ui/SvgImportDialog';
 import { openAnyFile, parseJsonText } from './files';
@@ -141,7 +141,8 @@ export async function importFileText(name: string, text: string, at?: Point, svg
         const src = normalizeDoc(data);
         if (refuseReadOnly()) return;
         const pageId = fromPicture ? picturePageId(src, text, picture) : undefined;
-        const ids = insertCircuit(src, at, { onePage: fromPicture, page, pageId });
+        // the symbol page is one page: a many-page circuit dropped on it lands there as one
+        const ids = insertCircuit(src, at, { onePage: fromPicture || !!S().symbolSession, page, pageId });
         if (!ids.length) return; // refused (a gesture is running, say): nothing was added
         const drawn = docPages(src).filter((p) => pageItemIds(src, p.id).length).length;
         const what = !fromPicture && drawn > 1 ? `${drawn} pages` : `${ids.length} item${ids.length === 1 ? '' : 's'}`;
@@ -193,6 +194,9 @@ async function importSvgDrawing(fileName: string, text: string, at: Point, opts?
     ids.push(...insertSvgDrawing(d as CircuitDoc, fitted, place, S().scope, name, how));
   }, ids);
   if (!ok) return;
+  // settling can fold pieces away: keep only what is there selected
+  const kept = ids.filter((id) => vdoc().items[id]);
+  if (kept.length !== ids.length) set({ selection: kept });
   const count = (type: string) => ids.filter((id) => S().doc.items[id]?.type === type).length;
   const n = (k: number, one: string) => `${k} ${one}${k === 1 ? '' : 's'}`;
   const [parts, wires] = [count('component'), count('wire')];

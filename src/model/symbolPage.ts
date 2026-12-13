@@ -252,6 +252,13 @@ export function pageToSymbol(doc: CircuitDoc): PageSymbol | null {
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
 
+function drawingOnly(def: SymbolDef): SymbolDef {
+  if (def.source === undefined) return def;
+  const out = { ...def };
+  delete out.source;
+  return out;
+}
+
 /** The page saved alongside the symbol: its items (pins included) and what they need to reopen. */
 export function pageOf(doc: CircuitDoc): SymbolPage {
   const used = new Set(Object.values(doc.items).flatMap((it) => (it.type === 'component' && it.symbol !== PIN_SYMBOL ? [it.symbol] : [])));
@@ -259,9 +266,10 @@ export function pageOf(doc: CircuitDoc): SymbolPage {
   for (const id of used) {
     const def = doc.symbols[id];
     if (!def) continue;
-    // a symbol's own stored page is not needed to draw it here
-    symbols[id] = def;
-    if (def.variantOf && doc.symbols[def.variantOf]) symbols[def.variantOf] = doc.symbols[def.variantOf];
+    // a symbol's own stored page (inside its source) is not needed to draw it here: kept, each
+    // nested copy would carry its own pages along, growing the saved symbol at every level
+    symbols[id] = drawingOnly(def);
+    if (def.variantOf && doc.symbols[def.variantOf]) symbols[def.variantOf] = drawingOnly(doc.symbols[def.variantOf]);
   }
   return { items: structuredClone(doc.items), groups: structuredClone(doc.groups), symbols: structuredClone(symbols) };
 }

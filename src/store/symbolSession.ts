@@ -1,11 +1,15 @@
+import { current } from 'immer';
+import { calloutAnchor } from '../model/callout';
+import { detachConnector, isConnector } from '../model/connectors';
 import { groupChain, uid } from '../model/doc';
+import { cleanup, followParts } from '../model/ops';
 import { replaceWithInstance } from '../model/fromSelection';
 import { getSymbol } from '../model/registry';
 import { PIN_SYMBOL, pageOf, pageToSymbol, storedPage, symbolDoc, type SymbolPage } from '../model/symbolPage';
 import { compileSource, primsToDsl, sourceOf, type SymbolSource } from '../model/symbols/dsl';
-import { portPosition } from '../model/wires';
+import { portPosition, wirePolyline } from '../model/wires';
 import type { CircuitDoc, Item, SymbolDef, VariantRef } from '../model/types';
-import { S, symbolDraftHook, deleteUserSymbol, mutate, readOnly, readOnlyNotice, saveUserSymbol, set, toast, type SymbolSession } from './store';
+import { S, symbolDraftHook, deleteUserSymbol, inGesture, mutate, readOnly, readOnlyNotice, saveUserSymbol, set, toast, type SymbolSession } from './store';
 
 /*
  * The symbol editor works on the canvas itself: the open circuit is set aside
@@ -35,19 +39,31 @@ export function readSymbolDraft(): SymbolDraft | null {
 export const clearSymbolDraft = () => localStorage.removeItem(DRAFT_KEY);
 
 let draftTimer: ReturnType<typeof setTimeout> | undefined;
+
+function writeSymbolDraft() {
+  draftTimer = undefined;
+  const s = S().symbolSession;
+  if (!s || !pageChanged() || s.seedIds) return;
+  try {
+    localStorage.setItem(DRAFT_KEY, JSON.stringify({ key: s.editing ?? '', t: Date.now(), meta: s.meta, page: pageOf(S().doc) } satisfies SymbolDraft));
+  } catch {
+    /* storage full: nothing to do */
+  }
+}
+
 /** Keeps the page's unsaved work (debounced). */
 export function scheduleSymbolDraft() {
   clearTimeout(draftTimer);
-  draftTimer = setTimeout(() => {
-    const s = S().symbolSession;
-    if (!s || !pageChanged() || s.seedIds) return;
-    try {
-      localStorage.setItem(DRAFT_KEY, JSON.stringify({ key: s.editing ?? '', t: Date.now(), meta: s.meta, page: pageOf(S().doc) } satisfies SymbolDraft));
-    } catch {
-      /* storage full: nothing to do */
-    }
-  }, 500);
+  draftTimer = setTimeout(writeSymbolDraft, 500);
 }
+
+// an edit made just before the page goes away is still drafted
+if (typeof window !== 'undefined')
+  window.addEventListener('pagehide', () => {
+    if (draftTimer === undefined) return;
+    clearTimeout(draftTimer);
+    writeSymbolDraft();
+  });
 
 symbolDraftHook.run = scheduleSymbolDraft;
 
@@ -79,6 +95,8 @@ export interface OpenSymbolOptions {
 
 /** Opens the symbol editor page. Returns false when it can't open (read-only circuit, a drag running). */
 export function openSymbolEditor(opts: OpenSymbolOptions = {}): boolean {
+  // a drag running on the circuit would be cut off half-done (and its next update land on the symbol page)
+  if (inGesture()) return false;
   if (readOnly(S())) {
     readOnlyNotice();
     return false;
@@ -159,6 +177,10 @@ function selectionDoc(src: CircuitDoc, ids: string[]): CircuitDoc {
     const it = structuredClone(src.items[id]) as Item;
     delete it.page;
     if (it.type === 'wire') {
+      const orig = src.items[id];
+      // the route as drawn: an end let go below must not re-route the wire
+      if (orig.type === 'wire' && [orig.a, orig.b].some((ep) => (ep.kind === 'port' && !take.has(ep.comp)) || (ep.kind === 'junction' && !take.has(ep.id))))
+        it.pts = wirePolyline(src, orig).slice(1, -1);
       for (const end of ['a', 'b'] as const) {
         const ep = it[end];
         if (ep.kind === 'port' && !take.has(ep.comp)) {
@@ -172,9 +194,14 @@ function selectionDoc(src: CircuitDoc, ids: string[]): CircuitDoc {
       }
     }
     if (it.type === 'shape') {
+      // ends glued to something left behind stay where they are drawn
+      if (isConnector(it)) detachConnector(src, it, { from: !!it.from && !take.has(it.from.id), to: !!it.to && !take.has(it.to.id) });
+      if (it.anchor?.id && !take.has(it.anchor.id)) {
+        const at = calloutAnchor(src, src.items[id] as typeof it);
+        it.anchor = at ? { dx: 0, dy: 0, x: at.x, y: at.y } : { dx: 0, dy: 0, x: it.anchor.x, y: it.anchor.y };
+      }
       if (it.from && !take.has(it.from.id)) delete it.from;
       if (it.to && !take.has(it.to.id)) delete it.to;
-      if (it.anchor?.id && !take.has(it.anchor.id)) delete it.anchor.id;
     }
     if (it.type === 'component') {
       const def = src.symbols[it.symbol];
@@ -262,6 +289,10 @@ const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(
 export function saveSymbolEditor(asNew = false): string | null {
   const s = S().symbolSession;
   if (!s) return null;
+  if (readOnly(S())) {
+    readOnlyNotice();
+    return 'The circuit can’t be changed right now';
+  }
   let built;
   try {
     built = pageToSymbol(S().doc);
@@ -281,41 +312,60 @@ export function saveSymbolEditor(asNew = false): string | null {
   const { meta, seedIds, customising } = s;
   const originalId = s.editing;
   const origin = built.origin;
+  // the circuit the symbol goes back into (set aside while the page is open)
+  const circuit = s.stash.doc;
+
+  // build (and so check) the symbol while the page is still open: a failure keeps the editor and its draft
+  let variant: { def: SymbolDef; mergedBase: SymbolDef; variantName: string } | null = null;
+  let def: SymbolDef;
+  try {
+    if (meta.variantOf) {
+      // ---- an extra "type" of an existing symbol ----
+      const base = getSymbol(circuit, meta.variantOf);
+      const variantName = (meta.variantName ?? '').trim() || `Type ${(base.variants?.length ?? 0) + 2}`;
+      const vid = !asNew && meta.id ? meta.id : `user-type-${slug(variantName)}-${uid('').slice(-5)}`;
+      def = compileSource({ ...src, id: vid, name: base.name, category: base.category, prefix: base.prefix, value: meta.value || base.value || '', variants: undefined });
+      // the type inherits the base's identity, labels and fields
+      def.name = base.name;
+      def.category = base.category;
+      def.prefix = base.prefix;
+      def.fields = base.fields;
+      def.hideLabels = base.hideLabels;
+      def.valueIsLabel = base.valueIsLabel;
+      def.variantOf = base.id;
+      def.variantName = variantName;
+      const ref: VariantRef = { id: vid, name: variantName };
+      variant = { def, mergedBase: { ...base, variants: [...(base.variants ?? []).filter((v) => v.id !== ref.id), ref] }, variantName };
+    } else {
+      // ---- a standalone symbol ----
+      const id = !asNew && meta.id ? meta.id : `user-${slug(meta.name)}-${uid('').slice(-5)}`;
+      // keep the current type list only when overwriting the same symbol; a copy starts without its types
+      const existing = !asNew && meta.id ? getSymbol(circuit, id) : null;
+      def = compileSource({ ...src, id, variants: existing?.id === id ? existing.variants : undefined });
+    }
+  } catch (e) {
+    return (e as Error).message || 'This symbol can’t be saved';
+  }
+
   // back to the circuit first: the saves below are edits of it (one undo step each)
   closeSymbolEditor();
 
-  // ---- an extra "type" of an existing symbol ----
-  if (meta.variantOf) {
-    const base = getSymbol(S().doc, meta.variantOf);
-    const variantName = (meta.variantName ?? '').trim() || `Type ${(base.variants?.length ?? 0) + 2}`;
-    const vid = !asNew && meta.id ? meta.id : `user-type-${slug(variantName)}-${uid('').slice(-5)}`;
-    const def = compileSource({ ...src, id: vid, name: base.name, category: base.category, prefix: base.prefix, value: meta.value || base.value || '', variants: undefined });
-    // the type inherits the base's identity, labels and fields
-    def.name = base.name;
-    def.category = base.category;
-    def.prefix = base.prefix;
-    def.fields = base.fields;
-    def.hideLabels = base.hideLabels;
-    def.valueIsLabel = base.valueIsLabel;
-    def.variantOf = base.id;
-    def.variantName = variantName;
-    const ref: VariantRef = { id: vid, name: variantName };
-    const mergedBase: SymbolDef = { ...base, variants: [...(base.variants ?? []).filter((v) => v.id !== ref.id), ref] };
-    saveUserSymbol(def);
+  if (variant) {
+    const { def: vdef, mergedBase, variantName } = variant;
+    saveUserSymbol(vdef);
     saveUserSymbol(mergedBase);
     mutate((d) => {
-      d.symbols[vid] = def;
-      d.symbols[base.id] = mergedBase;
+      const before = current(d) as CircuitDoc;
+      const had = !!d.symbols[vdef.id];
+      d.symbols[vdef.id] = vdef;
+      d.symbols[mergedBase.id] = mergedBase;
+      if (had) followSymbol(before, d as CircuitDoc, vdef.id);
     }, undefined, { allPages: true });
-    toast(`Added “${variantName}” as a type of ${base.name}`, 'success');
+    toast(`Added “${variantName}” as a type of ${mergedBase.name}`, 'success');
     return null;
   }
 
-  // ---- a standalone symbol ----
-  const id = !asNew && meta.id ? meta.id : `user-${slug(meta.name)}-${uid('').slice(-5)}`;
-  // keep the current type list only when overwriting the same symbol; a copy starts without its types
-  const existing = !asNew && meta.id ? getSymbol(S().doc, id) : null;
-  const def = compileSource({ ...src, id, variants: existing?.id === id ? existing.variants : undefined });
+  const id = def.id;
   saveUserSymbol(def);
   // made from a selection: one undoable step swaps those items for the new symbol, where they were
   if (seedIds) {
@@ -325,8 +375,14 @@ export function saveSymbolEditor(asNew = false): string | null {
     toast(`Saved “${def.name}” and placed it in place of the selection`, 'success');
     return null;
   }
-  // keep the document copy in sync so placed parts update
-  if (S().doc.symbols[id]) mutate((d) => void (d.symbols[id] = def), undefined, { allPages: true });
+  // keep the document copy in sync so placed parts update; their wires follow pins that moved,
+  // and ends on pins that are gone let go instead of hanging on to nothing
+  if (S().doc.symbols[id])
+    mutate((d) => {
+      const before = current(d) as CircuitDoc;
+      d.symbols[id] = def;
+      followSymbol(before, d as CircuitDoc, id);
+    }, undefined, { allPages: true });
   // customising a built-in symbol for selected parts swaps it in for them
   if (customising && originalId) {
     const targets = S().selection.filter((sid) => {
@@ -335,16 +391,27 @@ export function saveSymbolEditor(asNew = false): string | null {
     });
     if (targets.length) {
       mutate((d) => {
+        const before = current(d) as CircuitDoc;
         d.symbols[id] = def;
         for (const t of targets) {
           const c = d.items[t];
           if (c.type === 'component') c.symbol = id;
         }
+        followParts(before, d as CircuitDoc, new Set(targets), false);
+        cleanup(d as CircuitDoc);
       });
     }
   }
   toast(`Saved “${def.name}” to My symbols`, 'success');
   return null;
+}
+
+/** After a symbol's drawing changed: the wires on every part using it follow its pins (on every page). */
+function followSymbol(before: CircuitDoc, d: CircuitDoc, symbolId: string) {
+  const parts = Object.values(d.items).filter((it) => it.type === 'component' && it.symbol === symbolId).map((it) => it.id);
+  if (!parts.length) return;
+  followParts(before, d, new Set(parts), false, true);
+  cleanup(d);
 }
 
 /** Removes a type from a base symbol; parts using it fall back to the base drawing. */

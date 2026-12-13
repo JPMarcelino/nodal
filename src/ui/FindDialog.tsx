@@ -74,7 +74,8 @@ export function FindDialog() {
     for (const n of computeNets(doc)) {
       if (!n.wires.length && n.pins.length < 2) continue;
       const pins = n.pins.map((p) => `${p.ref}.${p.portName}`).join(' ');
-      out.push({ key: `net:${n.name}`, kind: 'Net', label: n.name, meta: `${n.pins.length} pin${n.pins.length === 1 ? '' : 's'}${pins ? ` · ${pins}` : ''}`, ids: n.wires, net: n.wires });
+      // a net with no wires drawn yet is found by its pins' parts
+      out.push({ key: `net:${n.name}`, kind: 'Net', label: n.name, meta: `${n.pins.length} pin${n.pins.length === 1 ? '' : 's'}${pins ? ` · ${pins}` : ''}`, ids: n.wires.length ? n.wires : [...new Set(n.pins.map((p) => p.comp))], net: n.wires });
     }
     // with several pages, say which page each hit is on (Find searches them all)
     if (multiPage(doc)) {
@@ -109,6 +110,7 @@ export function FindDialog() {
     listRef.current?.querySelector('.active')?.scrollIntoView({ block: 'nearest' });
   }, [idx]);
 
+  const inputRef = useRef<HTMLInputElement>(null);
   const go = (h: Hit | undefined) => {
     if (!h) return;
     close();
@@ -125,6 +127,7 @@ export function FindDialog() {
         <Search size={17} />
         <input
           className="palette-input"
+          ref={inputRef}
           autoFocus
           placeholder="Find a part, value, net, label or text — “R12”, “10k”, “GND”…"
           value={q}
@@ -142,7 +145,14 @@ export function FindDialog() {
           }}
         />
         {q && (
-          <button className="palette-clear" onClick={() => setQ('')} aria-label="Clear search">
+          <button
+            className="palette-clear"
+            onClick={() => {
+              setQ('');
+              inputRef.current?.focus();
+            }}
+            aria-label="Clear search"
+          >
             <X size={14} />
           </button>
         )}

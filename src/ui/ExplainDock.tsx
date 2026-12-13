@@ -1,5 +1,5 @@
 import { Eraser, Ghost, Highlighter, MessageSquareText, PenLine, Play, Sparkles, Trash2, Waypoints, X as Close, Zap } from 'lucide-react';
-import { useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { presentationSteps, renumberSteps } from '../model/presentation';
 import type { CircuitDoc } from '../model/types';
 import { EXPLAIN_COLORS } from '../model/ink';
@@ -8,7 +8,7 @@ import type { NetFlow } from '../model/trace';
 import * as A from '../store/actions';
 import { keysFor, prettyKey } from '../store/commands';
 import { clearExplainOverlays, isExplainTool, setX, useExplain, type ExplainTool, type Trace } from '../store/explain';
-import { S, mutate, select, set, toast, useStore, vdoc } from '../store/store';
+import { S, mutate, readOnly, select, set, toast, useStore, vdoc } from '../store/store';
 import { startPresenting } from './Presenter';
 
 const stop = (e: React.SyntheticEvent) => e.stopPropagation();
@@ -60,7 +60,26 @@ export function ExplainDock() {
   const theme = useStore((s) => s.prefs.theme);
   const ex = useExplain();
   const [clearOpen, setClearOpen] = useState(false);
+  const clearRef = useRef<HTMLDivElement>(null);
+  const ro = useStore(readOnly);
   const active = isExplainTool(tool);
+  // the Clear menu closes on a click anywhere else and on Esc (which then does nothing more)
+  useEffect(() => {
+    if (!clearOpen) return;
+    const away = (e: PointerEvent) => !clearRef.current?.contains(e.target as Node) && setClearOpen(false);
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      setClearOpen(false);
+    };
+    window.addEventListener('pointerdown', away, true);
+    window.addEventListener('keydown', esc, true);
+    return () => {
+      window.removeEventListener('pointerdown', away, true);
+      window.removeEventListener('keydown', esc, true);
+    };
+  }, [clearOpen]);
 
   if (!active) {
     // traced nets stay on while editing; a small chip turns them off
@@ -76,7 +95,7 @@ export function ExplainDock() {
 
   const isHl = tool === 'highlighter';
   const color = isHl ? ex.highlightColor : ex.color;
-  const showColors = tool === 'pen' || tool === 'highlighter' || tool === 'callout';
+  const showColors = !ro && (tool === 'pen' || tool === 'highlighter' || tool === 'callout');
   const swatch = (c: string): CSSProperties => ({ background: c === '#000000' ? (theme === 'dark' ? '#ece6d8' : '#1d1a14') : c });
 
   const btn = (t: (typeof TOOLS)[number]) => {
@@ -95,9 +114,10 @@ export function ExplainDock() {
         {EXPLAIN_HINTS[tool]}
       </div>
       <div className="explain-dock">
-        <div className="xd-group">{TOOLS.map(btn)}</div>
+        {/* View mode keeps what only looks (laser, trace) */}
+        <div className="xd-group">{TOOLS.filter((t) => !ro || t.tool === 'laser').map(btn)}</div>
         <span className="xd-sep" />
-        <div className="xd-group">{REASON.map(btn)}</div>
+        <div className="xd-group">{REASON.filter((t) => !ro || t.tool === 'trace').map(btn)}</div>
         {showColors && (
           <>
             <span className="xd-sep" />
@@ -114,7 +134,7 @@ export function ExplainDock() {
             </div>
           </>
         )}
-        {(tool === 'pen' || tool === 'highlighter') && (
+        {!ro && (tool === 'pen' || tool === 'highlighter') && (
           <>
             <span className="xd-sep" />
             <div className="xd-group">
@@ -137,16 +157,16 @@ export function ExplainDock() {
             <Play size={15} fill="currentColor" />
             Present
           </button>
-          <div className="xd-clear">
+          <div className="xd-clear" ref={clearRef}>
             <button className="xd-btn" onClick={() => setClearOpen((o) => !o)} title="Clear…">
               <Trash2 size={17} />
             </button>
             {clearOpen && (
-              <div className="xd-menu" onMouseLeave={() => setClearOpen(false)}>
+              <div className="xd-menu">
                 <button onClick={() => (clearExplainOverlays(), setClearOpen(false))}>Clear traced nets</button>
-                <button onClick={() => (clearShapes('ink'), setClearOpen(false))}>Erase all ink</button>
-                <button onClick={() => (clearShapes('callout'), setClearOpen(false))}>Delete all callouts</button>
-                <button onClick={() => (renumberCallouts(), setClearOpen(false))}>Renumber callouts 1, 2, 3…</button>
+                {!ro && <button onClick={() => (clearShapes('ink'), setClearOpen(false))}>Erase all ink</button>}
+                {!ro && <button onClick={() => (clearShapes('callout'), setClearOpen(false))}>Delete all callouts</button>}
+                {!ro && <button onClick={() => (renumberCallouts(), setClearOpen(false))}>Renumber callouts 1, 2, 3…</button>}
               </div>
             )}
           </div>
@@ -164,7 +184,7 @@ function clearShapes(kind: 'ink' | 'callout') {
     .filter((i) => i.type === 'shape' && i.kind === kind && !i.locked)
     .map((i) => i.id);
   if (!ids.length) return toast(kind === 'ink' ? 'No ink to erase' : 'No callouts yet');
-  mutate((d) => ids.forEach((id) => delete d.items[id]), S().selection.filter((id) => !ids.includes(id)));
+  if (!mutate((d) => ids.forEach((id) => delete d.items[id]), S().selection.filter((id) => !ids.includes(id)))) return;
   toast(`${kind === 'ink' ? 'Erased' : 'Deleted'} ${ids.length} ${kind === 'ink' ? 'stroke' : 'callout'}${ids.length === 1 ? '' : 's'}`);
 }
 

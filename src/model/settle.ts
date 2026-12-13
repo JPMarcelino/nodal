@@ -1,6 +1,7 @@
 import { settleConnectors } from './connectors';
 import { resolveWireOverlaps } from './overlap';
-import { attachLandedPins } from './pinContacts';
+import { produce } from 'immer';
+import { attachLandedPins, ownLeadsAcrossPins } from './pinContacts';
 import { joinTouches } from './touches';
 import type { CircuitDoc } from './types';
 
@@ -13,5 +14,19 @@ import type { CircuitDoc } from './types';
  */
 export function settleEdit(prev: CircuitDoc, next: CircuitDoc): CircuitDoc {
   if (prev === next) return next;
-  return settleConnectors(joinTouches(resolveWireOverlaps(prev, attachLandedPins(prev, next))));
+  const landed = attachLandedPins(prev, next);
+  // a turned or flipped part can lay one of its own leads across another of its pins: that lead
+  // is held (as a locked wire is) while touches are recorded, so the part is not shorted
+  const held = ownLeadsAcrossPins(prev, landed);
+  if (!held.size) return settleConnectors(joinTouches(resolveWireOverlaps(prev, landed)));
+  const hold = (d: CircuitDoc, on: boolean) => {
+    for (const id of held) {
+      const w = d.items[id];
+      if (!w) continue;
+      if (on) w.locked = true;
+      else delete w.locked;
+    }
+  };
+  const out = joinTouches(resolveWireOverlaps(prev, produce(landed, (d) => hold(d as CircuitDoc, true))));
+  return settleConnectors(produce(out, (d) => hold(d as CircuitDoc, false)));
 }

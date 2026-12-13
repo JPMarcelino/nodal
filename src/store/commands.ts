@@ -196,7 +196,7 @@ export const COMMANDS: Command[] = [
   { id: 'wire.corners', label: 'Toggle rounded wire corners', category: 'Wire', keys: ['Mod+Shift+K'], run: toggleCorners, checked: () => vdoc().settings.wire.radius > 0 },
 
   // View
-  { id: 'view.zoomIn', label: 'Zoom in', category: 'View', keys: ['=', 'Mod+=', '+'], cadence: ['[', 'Mod+=', '='], run: () => A.zoomStep(1.25) },
+  { id: 'view.zoomIn', label: 'Zoom in', category: 'View', keys: ['=', 'Mod+=', '+', 'Shift+=', 'Mod+Shift+='], cadence: ['[', 'Mod+=', '=', 'Shift+=', 'Mod+Shift+='], run: () => A.zoomStep(1.25) },
   { id: 'view.zoomOut', label: 'Zoom out', category: 'View', keys: ['-', 'Mod+-'], cadence: [']', 'Shift+Z', 'Mod+-', '-'], run: () => A.zoomStep(0.8) },
   { id: 'view.fit', label: 'Zoom to fit', category: 'View', keys: ['Shift+1', 'F'], run: () => A.glideFit() },
   { id: 'view.fitSel', label: 'Zoom to selection', category: 'View', keys: ['Shift+2'], run: () => A.glideFit(S().selection) },
@@ -233,6 +233,7 @@ export const COMMANDS: Command[] = [
     category: 'Symbols',
     keys: ['Mod+Shift+Y'],
     run: () => {
+      // (a symbol pin is not a part with a symbol of its own: symbolOfSelection skips it)
       const def = A.symbolOfSelection();
       if (!def) return toast('Select a component first');
       openSymbolEditor({ editing: def.id });
@@ -244,7 +245,10 @@ export const COMMANDS: Command[] = [
     label: 'Create symbol from selection…',
     category: 'Symbols',
     keys: ['Mod+Alt+K'],
+    // the symbol page is already a symbol: a symbol made of its pieces would nest one in another
+    when: () => !S().symbolSession,
     run: () => {
+      if (S().symbolSession) return toast('Save or cancel the symbol you are editing first', 'info');
       const ids = S().selection;
       const drawing = ids.length ? selectionToDrawing(vdoc(), ids) : null;
       if (!drawing) return toast('Select the parts, wires or shapes to turn into a symbol');
@@ -282,7 +286,8 @@ export const EDIT_COMMANDS: ReadonlySet<string> = new Set([
   'wire.reroute', 'wire.hops', 'wire.corners',
   // these are stored in the circuit, so they are edits too
   'view.refs', 'view.values', 'view.wireLabels', 'view.grid', 'view.gridSize', 'view.gridSizeSmaller', 'view.gridSizeBigger', 'view.snap',
-  'symbols.edit', 'symbols.fromSelection',
+  'symbols.edit', 'symbols.fromSelection', 'symbols.new',
+  'insert.equation', 'view.gridStyle',
 ]);
 
 for (const c of COMMANDS) {

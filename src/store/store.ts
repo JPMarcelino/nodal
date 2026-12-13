@@ -491,14 +491,16 @@ export function endGesture(commit = true) {
   gestureUndo = null;
   if (!base) return;
   const s = S();
+  // going back to where the gesture began: anything it created (a placed copy) is gone again
+  const restore = () => set({ doc: base, selection: s.selection.filter((id) => base.items[id]) });
   if (!commit || readOnly(s)) {
-    set({ doc: base });
+    restore();
     return;
   }
   if (s.doc === base) return;
   const settled = settlePage(base, s.doc);
   if (guarded(base, settled)) {
-    set({ doc: base });
+    restore();
     return;
   }
   set({ doc: settled, past: [...s.past.slice(-HISTORY_LIMIT), base], future: [], dirty: true });
@@ -526,24 +528,42 @@ function followChange(from: CircuitDoc, to: CircuitDoc) {
 /** The entered group, if it still exists in `doc` (undo can take a group away while you're inside it). */
 const liveScope = (scope: string | undefined, doc: CircuitDoc) => (scope && doc.groups?.[scope] ? scope : undefined);
 
+/** Told when undo / redo dropped a running drag, so the canvas lets go of it too (set by the canvas). */
+export const gestureAbortHook: { run: (() => void) | null } = { run: null };
+
+/** The selection kept after undo / redo: only items still there and on the page that ends up shown. */
+function liveSelection(selection: string[], doc: CircuitDoc): string[] {
+  const view = viewDoc(doc, activePage());
+  return selection.filter((id) => view.items[id]);
+}
+
 export function undo() {
-  if (inGesture()) return;
+  // a drag in progress is dropped first (back to where it began), then the last step is undone
+  if (inGesture()) {
+    endGesture(false);
+    gestureAbortHook.run?.();
+  }
   const s = S();
   if (!s.past.length || readOnly(s)) return;
   const prev = s.past[s.past.length - 1];
   if (guarded(s.doc, prev)) return;
-  set({ doc: prev, past: s.past.slice(0, -1), future: [s.doc, ...s.future], dirty: true, selection: s.selection.filter((id) => prev.items[id]), wirePart: null, scope: liveScope(s.scope, prev) });
+  set({ doc: prev, past: s.past.slice(0, -1), future: [s.doc, ...s.future], dirty: true, wirePart: null, scope: liveScope(s.scope, prev) });
   followChange(s.doc, prev);
+  set({ selection: liveSelection(s.selection, prev) });
 }
 
 export function redo() {
-  if (inGesture()) return;
+  if (inGesture()) {
+    endGesture(false);
+    gestureAbortHook.run?.();
+  }
   const s = S();
   if (!s.future.length || readOnly(s)) return;
   const next = s.future[0];
   if (guarded(s.doc, next)) return;
-  set({ doc: next, future: s.future.slice(1), past: [...s.past, s.doc], dirty: true, selection: s.selection.filter((id) => next.items[id]), wirePart: null, scope: liveScope(s.scope, next) });
+  set({ doc: next, future: s.future.slice(1), past: [...s.past, s.doc], dirty: true, wirePart: null, scope: liveScope(s.scope, next) });
   followChange(s.doc, next);
+  set({ selection: liveSelection(s.selection, next) });
 }
 
 /**
@@ -603,7 +623,8 @@ export function expandToGroups(ids: string[]): string[] {
     const it = doc.items[id];
     if (!it) continue;
     const g = topGroup(doc, it, scope);
-    if (g) groupMembers(doc, g).forEach((m) => out.add(m));
+    // hidden members of a group are not shown, so they are not picked either
+    if (g) groupMembers(doc, g).forEach((m) => !doc.items[m]?.hidden && out.add(m));
     else out.add(id);
   }
   return [...out];
@@ -779,9 +800,12 @@ if (typeof window !== 'undefined') {
     // the symbol editor page keeps its own draft, but the circuit set aside behind it (and work
     // that is not drafted, a symbol made from the selection) still needs the warning
     const sym = s.symbolSession;
-    const dirty = sym ? sym.stash.dirty || (!!sym.seedIds && s.dirty) : s.dirty;
+    // unsaved symbol work that no draft keeps (one made from a selection is never drafted)
+    const symbolWork = !!sym && (!!sym.seedIds && (s.past.length > 0 || sym.metaDirty || s.dirty));
+    const dirty = sym ? sym.stash.dirty || symbolWork : s.dirty;
     const doc = sharedDoc(s);
-    if (!dirty || !Object.keys(doc.items).length || (s.prefs.autosave && !s.filePath && !autosaveFailed)) return;
+    // an empty circuit has nothing to lose, unless it is about to overwrite a file with nothing
+    if (!dirty || (!Object.keys(doc.items).length && !(sym ? sym.stash.filePath : s.filePath)) || (s.prefs.autosave && !s.filePath && !autosaveFailed && !symbolWork)) return;
     e.preventDefault();
     e.returnValue = '';
   });

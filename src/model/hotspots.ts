@@ -99,8 +99,16 @@ export function findTouches(doc: CircuitDoc, polys: Map<string, Point[]>): Touch
       if (target) out.push({ kind: 'end', pt, wire: w.id, end, target });
     }
   }
+  // wire ends on each junction: a two-way dot is a pair of wires meeting (often a crossing just
+  // unsoldered into separate pairs), not a branch, so it must not re-solder onto a wire it lies on
+  const ends = new Map<string, number>();
+  for (const it of items) {
+    if (it.type !== 'wire') continue;
+    for (const ep of [it.a, it.b]) if (ep.kind === 'junction') ends.set(ep.id, (ends.get(ep.id) ?? 0) + 1);
+  }
   for (const j of items) {
     if (j.type !== 'junction') continue;
+    if ((ends.get(j.id) ?? 0) < 3) continue;
     const wire = wireThrough(doc, ix, j, (ep) => ep.kind === 'junction' && ep.id === j.id);
     if (wire) out.push({ kind: 'dot', pt: { x: j.x, y: j.y }, id: j.id, wire });
   }

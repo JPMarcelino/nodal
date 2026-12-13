@@ -109,7 +109,7 @@ export function insertPictures(pictures: Picture[], at: Point): string[] {
   let y = snap(at.y - totalH / 2, g);
   const x = snap(at.x - maxW / 2, g);
   const ids: string[] = [];
-  mutate((d) => {
+  const ok = mutate((d) => {
     for (const p of pictures) {
       const s = makeShape(d as CircuitDoc, 'image', x, y, p.w, p.h);
       s.src = p.src;
@@ -119,5 +119,6 @@ export function insertPictures(pictures: Picture[], at: Point): string[] {
       y += p.h + gap;
     }
   }, ids);
-  return ids;
+  // a refused edit (View mode, a drag running) added nothing
+  return ok ? ids : [];
 }

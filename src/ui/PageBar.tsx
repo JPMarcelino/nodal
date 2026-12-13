@@ -44,10 +44,10 @@ export function PageBar() {
       e.stopPropagation();
       setMenu(null);
     };
-    window.addEventListener('pointerdown', close);
+    window.addEventListener('pointerdown', close, true);
     window.addEventListener('keydown', onKey, true);
     return () => {
-      window.removeEventListener('pointerdown', close);
+      window.removeEventListener('pointerdown', close, true);
       window.removeEventListener('keydown', onKey, true);
     };
   }, [menu]);

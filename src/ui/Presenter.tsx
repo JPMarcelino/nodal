@@ -8,7 +8,7 @@ import { measureRich } from '../model/richText';
 import type { ShapeItem, Tool } from '../model/types';
 import * as A from '../store/actions';
 import { X, setX, useExplain } from '../store/explain';
-import { S, set, toast, useStore, type View, vdoc, useViewDoc } from '../store/store';
+import { S, readOnly, set, toast, useStore, type View, vdoc, useViewDoc } from '../store/store';
 import { flyTo, flyToShot, pause, playPlan, seek, stepTime, stepTraces, togglePlay } from './playback';
 
 /* ------------------------------------------------------------------ */
@@ -63,6 +63,7 @@ export function Presenter() {
   const idx = useExplain((s) => s.presenting);
   const doc = useViewDoc();
   const tool = useStore((s) => s.tool);
+  const ro = useStore(readOnly);
   const theme = useStore((s) => s.prefs.theme);
   const playing = useExplain((s) => s.playing);
   const playT = useExplain((s) => s.playT);
@@ -118,7 +119,9 @@ export function Presenter() {
       else if (e.key === 'p' || e.key === 'P' || e.key === 'MediaPlayPause') togglePlay();
       else if (e.key === 'Escape') stopPresenting();
       else if (e.key === 'v' || e.key === 'V') toggleVanish();
-      else handled = false;
+      // the tool keys (laser, pen, trace, pen colours and size) reach the app; no other shortcut (W, R, Delete, Ctrl+Z, Ctrl+K…) may edit the circuit behind the show
+      else if (!e.ctrlKey && !e.metaKey && !e.altKey && /^([kdq1-7[\]]|F5)$/i.test(e.key)) handled = false;
+      else if (['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) handled = false;
       if (handled) {
         e.preventDefault();
         e.stopPropagation();
@@ -160,13 +163,15 @@ export function Presenter() {
               ['pen', <PenLine size={16} key="p" />, vanish ? 'Vanishing pen (D)' : 'Pen (D) — strokes stay in the drawing'],
               ['trace', <Waypoints size={16} key="t" />, 'Trace a net (Q)'],
             ] as const
-          ).map(([t, icon, label]) => (
+          )
+            .filter(([t]) => !ro || t !== 'pen')
+            .map(([t, icon, label]) => (
             <button key={t} className={tool === t ? 'active' : ''} title={label} onClick={() => A.setTool(t)}>
               {icon}
             </button>
           ))}
           <span className="presenter-sep" />
-          {EXPLAIN_COLORS.map((c, i) => (
+          {!ro && EXPLAIN_COLORS.map((c, i) => (
             <button
               key={c}
               className={`presenter-swatch${penColor === c ? ' on' : ''}`}
@@ -179,9 +184,11 @@ export function Presenter() {
               <i style={{ background: inkColor(c, palette) }} />
             </button>
           ))}
-          <button className={vanish ? 'active' : ''} title={vanish ? 'Pen strokes fade away (V) — click to keep them' : 'Pen strokes are kept (V) — click to make them fade'} onClick={toggleVanish}>
-            {vanish ? <Timer size={16} /> : <TimerOff size={16} />}
-          </button>
+          {!ro && (
+            <button className={vanish ? 'active' : ''} title={vanish ? 'Pen strokes fade away (V) — click to keep them' : 'Pen strokes are kept (V) — click to make them fade'} onClick={toggleVanish}>
+              {vanish ? <Timer size={16} /> : <TimerOff size={16} />}
+            </button>
+          )}
           <span className="presenter-sep" />
           <button title="End (Esc)" onClick={stopPresenting}>
             <Close size={16} />

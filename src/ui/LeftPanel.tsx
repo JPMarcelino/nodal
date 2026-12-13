@@ -1,6 +1,6 @@
 import { Boxes, ChevronDown, ChevronRight, Eye, EyeOff, Filter, History, Lock, LockOpen, Pencil, Plus, Search, Star, Trash2, X } from 'lucide-react';
 import { openSymbolEditor } from '../store/symbolSession';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { shortcutHint, useFold } from './controls';
 import { keysFor, prettyKey } from '../store/commands';
 import { drawOrderCached } from '../model/doc';
@@ -15,7 +15,7 @@ import { PresetShape } from '../canvas/PresetShape';
 import { PRESET_CATEGORIES, SHAPE_PRESETS, searchPresets, type ShapePreset } from '../model/shapePresets';
 import { isPathShape } from '../model/path';
 import * as A from '../store/actions';
-import { S, mutate, removeSymbolFromLibrary, select, set, toast, toggleFavorite, useStore, useViewDoc } from '../store/store';
+import { S, mutate, readOnly, removeSymbolFromLibrary, select, set, toast, toggleFavorite, useStore, useViewDoc } from '../store/store';
 import { CheckPanel, useErcIssues } from './CheckPanel';
 import { confirmDelete } from './Ask';
 import { HistoryPanel } from './HistoryPanel';
@@ -32,17 +32,20 @@ export function Tile({ def }: { def: SymbolDef }) {
   const docSymbols = useStore((s) => s.doc.symbols);
   const variants = useMemo(() => variantDefs({ symbols: docSymbols }, def), [def, docSymbols]);
   const [pop, setPop] = useState<SymbolPopupState | null>(null);
+  // the hover preview and the click-to-pin each have their own timer: leaving the tile cancels the preview, never a click
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const pinTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const clearTimer = () => clearTimeout(timer.current);
+  const clearPin = () => clearTimeout(pinTimer.current);
   // grace period so the pointer can travel from the tile into the popup
   const clearClose = () => clearTimeout(closeTimer.current);
   const scheduleClose = () => {
     clearClose();
     closeTimer.current = setTimeout(() => setPop((p) => (p && !p.pinned ? null : p)), 180);
   };
-  useEffect(() => () => (clearTimer(), clearClose()), []);
+  useEffect(() => () => (clearTimer(), clearPin(), clearClose()), []);
 
   // a pinned picker also closes on Esc
   useEffect(() => {
@@ -88,16 +91,18 @@ export function Tile({ def }: { def: SymbolDef }) {
         onClick={(e) => {
           clearTimer();
           clearClose();
+          clearPin();
           if (!variants.length) return A.startPlacing(def.id);
           const anchor = anchorOf(e.currentTarget);
           // pinning puts a backdrop over the tile, which would swallow the second click of a
           // double-click (place at centre): wait out the double-click before pinning
           if (e.detail > 1) return;
-          timer.current = setTimeout(() => setPop((p) => (p?.pinned ? null : { def, variants, anchor, pinned: true })), 250);
+          pinTimer.current = setTimeout(() => setPop((p) => (p?.pinned ? null : { def, variants, anchor, pinned: true })), 250);
         }}
         onDoubleClick={(e) => {
           e.stopPropagation();
           clearTimer();
+          clearPin();
           setPop(null);
           set({ placing: null });
           A.placeAtCenter(def.id);
@@ -425,12 +430,28 @@ function Layers() {
   const [openRuns, setOpenRuns] = useState<Set<string>>(new Set());
   const [filterMenu, setFilterMenu] = useState(false);
   const filterRef = useRef<HTMLSpanElement>(null);
+  // View mode and view-only sessions: the stacking order, visibility, locks and names stay as they are
+  const ro = useStore(readOnly);
   useEffect(() => {
     if (!filterMenu) return;
     const away = (e: PointerEvent) => !filterRef.current?.contains(e.target as Node) && setFilterMenu(false);
+    // Esc closes just this menu
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      setFilterMenu(false);
+    };
     window.addEventListener('pointerdown', away, true);
-    return () => window.removeEventListener('pointerdown', away, true);
+    window.addEventListener('keydown', esc, true);
+    return () => {
+      window.removeEventListener('pointerdown', away, true);
+      window.removeEventListener('keydown', esc, true);
+    };
   }, [filterMenu]);
+  // when a reorder drag last ended: the click that follows the release must not reselect
+  const draggedAt = useRef(0);
+  const cancelRename = useRef(false);
   const [renaming, setRenaming] = useState<string | null>(null);
   // row dragging (pointer based): which row, where it would drop, and whether it actually moved
   const [drag, setDrag] = useState<{ id: string; startY: number; moved: boolean } | null>(null);
@@ -465,7 +486,8 @@ function Layers() {
   useEffect(() => () => set({ layerHover: [] }), []);
 
   const endDrag = () => {
-    if (drag?.moved && drop) {
+    if (drag?.moved) draggedAt.current = performance.now();
+    if (drag?.moved && drop && !readOnly()) {
       const { id } = drag;
       mutate((d) => void reorderItem(d as CircuitDoc, id, drop.id, drop.place));
     }
@@ -484,7 +506,7 @@ function Layers() {
         onPointerEnter={() => !drag && hover([it.id])}
         onPointerLeave={() => !drag && hover([])}
         onPointerDown={(e) => {
-          if (it.locked || e.button !== 0 || (e.target as HTMLElement).closest('button')) return;
+          if (ro || it.locked || e.button !== 0 || (e.target as HTMLElement).closest('button')) return;
           e.currentTarget.setPointerCapture(e.pointerId);
           setDrag({ id: it.id, startY: e.clientY, moved: false });
         }}
@@ -506,7 +528,7 @@ function Layers() {
           setDrop(null);
         }}
         onClick={(e) => {
-          if (drag?.moved) return;
+          if (drag?.moved || performance.now() - draggedAt.current < 300) return;
           if (e.shiftKey || e.ctrlKey || e.metaKey) {
             const s = new Set(S().selection);
             if (s.has(it.id)) s.delete(it.id);
@@ -523,11 +545,12 @@ function Layers() {
             {it.hopLayer > 0 ? 'over' : 'under'}
           </span>
         )}
-        <button className={it.hidden ? 'layer-act on' : 'layer-act'} title={it.hidden ? 'Show' : 'Hide'} onClick={(e) => (e.stopPropagation(), A.toggleHidden([it.id]))}>
+        <button className={it.hidden ? 'layer-act on' : 'layer-act'} disabled={ro} title={it.hidden ? 'Show' : 'Hide'} onClick={(e) => (e.stopPropagation(), A.toggleHidden([it.id]))}>
           {it.hidden ? <EyeOff size={12} /> : <Eye size={12} />}
         </button>
         <button
           className={it.locked ? 'layer-act locked' : 'layer-act'}
+          disabled={ro}
           title={it.locked ? 'Unlock' : 'Lock'}
           onClick={(e) => {
             e.stopPropagation();
@@ -596,11 +619,12 @@ function Layers() {
             Wires · {net}
             <span className="layer-count">{run.length}</span>
           </span>
-          <button className={allHidden ? 'layer-act on' : 'layer-act'} title={allHidden ? 'Show all' : 'Hide all'} onClick={(e) => (e.stopPropagation(), A.toggleHidden(ids))}>
+          <button className={allHidden ? 'layer-act on' : 'layer-act'} disabled={ro} title={allHidden ? 'Show all' : 'Hide all'} onClick={(e) => (e.stopPropagation(), A.toggleHidden(ids))}>
             {allHidden ? <EyeOff size={12} /> : <Eye size={12} />}
           </button>
           <button
             className={allLocked ? 'layer-act locked' : 'layer-act'}
+            disabled={ro}
             title={allLocked ? 'Unlock all' : 'Lock all'}
             onClick={(e) => {
               e.stopPropagation();
@@ -650,12 +674,21 @@ function Layers() {
               onBlur={(e) => {
                 const v = e.target.value.trim();
                 setRenaming(null);
-                if (v) mutate((d) => void (d.groups[gid].name = v));
+                // Esc leaves the name as it was
+                if (cancelRename.current) cancelRename.current = false;
+                else if (v && v !== g.name) mutate((d) => void (d.groups[gid].name = v));
               }}
-              onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                else if (e.key === 'Escape') {
+                  e.stopPropagation();
+                  cancelRename.current = true;
+                  (e.target as HTMLInputElement).blur();
+                }
+              }}
             />
           ) : (
-            <span className="layer-name" onDoubleClick={(e) => (e.stopPropagation(), setRenaming(gid))} title="Double-click to rename">
+            <span className="layer-name" onDoubleClick={(e) => (e.stopPropagation(), !ro && setRenaming(gid))} title={ro ? undefined : 'Double-click to rename'}>
               {g.name}
             </span>
           )}
@@ -740,7 +773,7 @@ export function LeftPanel() {
   const tab = useStore((s) => s.leftTab);
   const width = usePanelWidth('left', useStore((s) => s.prefs.leftWidth));
   return (
-    <aside className="panel left-panel" style={{ width }}>
+    <aside className="panel left-panel" style={{ '--pw': `${width}px` } as CSSProperties}>
       <PanelResizer side="left" />
       <div className="tabs">
         <button className={tab === 'library' ? 'active' : ''} onClick={() => set({ leftTab: 'library' })}>

@@ -112,7 +112,7 @@ export function ExplainShapePanel({ shapes }: { shapes: ShapeItem[] }) {
             <button className="secondary-btn" onClick={() => renumberCallouts()}>
               Renumber 1, 2, 3…
             </button>
-            <button className="secondary-btn" onClick={() => startPresenting()}>
+            <button className="secondary-btn" data-ro-ok onClick={() => startPresenting()}>
               <Play size={12} fill="currentColor" /> Present
             </button>
           </div>
@@ -212,14 +212,14 @@ export function FramePanel({ shapes }: { shapes: ShapeItem[] }) {
       <Section title="Presentation">
         <div className="xi-row wrap">
           {shapes.length === 1 && (
-            <button className="secondary-btn" onClick={show}>
+            <button className="secondary-btn" data-ro-ok onClick={show}>
               <Film size={12} /> Show in timeline
             </button>
           )}
-          <button className="secondary-btn" onClick={() => startPresenting()}>
+          <button className="secondary-btn" data-ro-ok onClick={() => startPresenting()}>
             <Play size={12} fill="currentColor" /> Present
           </button>
-          <button className="secondary-btn" onClick={() => set({ dialog: 'video' })}>
+          <button className="secondary-btn" data-ro-ok onClick={() => set({ dialog: 'video' })}>
             <Clapperboard size={12} /> Video
           </button>
           <button className="secondary-btn" onClick={() => renumberCallouts()}>

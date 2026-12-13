@@ -740,13 +740,15 @@ kbd {
   min-height: 0;
 }
 
+/* the width comes from --pw (set by the panel), not an inline width, so the narrow-window rules below can override it */
 .left-panel {
   border-right: 1px solid var(--border);
+  width: var(--pw, 280px);
 }
 
 .right-panel {
   border-left: 1px solid var(--border);
-  width: 290px;
+  width: var(--pw, 290px);
 }
 
 .left-panel,
@@ -1559,10 +1561,9 @@ body.is-resizing-panel .stage {
 }
 
 .overflow-menu {
-  position: absolute;
-  top: calc(100% + 4px);
-  right: 0;
-  z-index: 40;
+  /* portalled to <body> and placed by OverflowMenu, so the scrolling inspector can't clip it */
+  position: fixed;
+  z-index: 1000;
   display: flex;
   flex-direction: column;
   min-width: 190px;
@@ -1574,7 +1575,7 @@ body.is-resizing-panel .stage {
   text-transform: none;
   letter-spacing: 0;
   font-weight: 500;
-  font-size: 1.15em;
+  font-size: 0.9em;
   animation: section-in 0.12s ease-out;
 }
 
@@ -3982,10 +3983,10 @@ select.input {
   }
   /* the rail, hint line, welcome card and minimap move out from under a floating panel */
   .workspace:has(> .left-panel) > .stage {
-    --inset-l: var(--lw, 280px);
+    --inset-l: min(300px, 86vw);
   }
   .workspace:has(> .right-panel) > .stage {
-    --inset-r: var(--rw, 290px);
+    --inset-r: min(300px, 86vw);
   }
   .workspace:has(> .panel) > .stage .tool-rail {
     flex-wrap: nowrap;
@@ -6159,6 +6160,8 @@ body.is-presenting .group-crumbs {
   border-radius: 7px;
   text-align: left;
   color: var(--text);
+  cursor: pointer;
+  box-sizing: border-box;
 }
 
 .history-row:hover {
@@ -7217,13 +7220,14 @@ body.is-presenting .welcome {
   }
 }
 
-/* read-only properties: still readable and foldable, not editable */
-.right-panel.read-only .field-control,
-.right-panel.read-only .swatch-row,
-.right-panel.read-only .btn-row,
-.right-panel.read-only .secondary-btn {
-  pointer-events: none;
+/* read-only properties: still readable and foldable; the editing controls are disabled (see useLockedControls) */
+.right-panel.read-only :is(input, textarea, select, button):disabled {
   opacity: 0.6;
+  cursor: default;
+}
+
+.right-panel.read-only .arrange-bar {
+  display: none;
 }
 
 .swatch.eyedropper {

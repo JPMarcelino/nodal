@@ -6,7 +6,7 @@ import { circuitToText, NODAL_FILTER, openFromHistory } from '../io/fileActions'
 import { sanitizeName, saveFile } from '../io/files';
 import { defaultLabel, deleteVersion, listOtherCircuits, listVersions, onVersionsChanged, renameVersion, restoreVersion, saveNamedVersion } from '../io/versionStore';
 import { countParts, diffDocs, type Version } from '../model/versions';
-import { sharedDoc, toast, useStore } from '../store/store';
+import { readOnly, sharedDoc, toast, useStore } from '../store/store';
 import { confirmDelete } from './Ask';
 import { shortcutHint } from './controls';
 
@@ -47,6 +47,8 @@ function useVersions(docId: string | undefined): Version[] | null {
 function OtherCircuits({ docId }: { docId: string | undefined }) {
   const [open, setOpen] = useState(false);
   const [list, setList] = useState<Version[]>([]);
+  // opening another circuit would end a live session the user only views
+  const viewOnly = useStore((s) => s.viewOnly);
   useEffect(() => {
     if (!open) return;
     let alive = true;
@@ -70,7 +72,7 @@ function OtherCircuits({ docId }: { docId: string | undefined }) {
               <FolderOpen size={13} />
               <span className="history-label">{v.doc.name}</span>
               <span className="history-time muted small">{dayTitle(v.t) === 'Today' ? timeOf(v.t) : dayTitle(v.t)}</span>
-              <button className="chip" onClick={() => void openFromHistory(v.doc)}>
+              <button className="chip" disabled={viewOnly} title={viewOnly ? 'Leave the live session first' : undefined} onClick={() => void openFromHistory(v.doc)}>
                 Open
               </button>
             </div>
@@ -104,6 +106,7 @@ function Preview({ v }: { v: Version }) {
   const diff = useMemo(() => diffDocs(v.doc, now), [v, now]);
   const same = !diff.added && !diff.removed && !diff.changed;
   const { parts, wires } = countParts(v.doc);
+  const ro = useStore(readOnly);
 
   const saveAsFile = async () => {
     try {
@@ -124,7 +127,7 @@ function Preview({ v }: { v: Version }) {
         <span className="muted">{same ? 'Same as now' : `Since then: ${[diff.added && `+${diff.added}`, diff.removed && `−${diff.removed}`, diff.changed && `${diff.changed} changed`].filter(Boolean).join(' · ')}`}</span>
       </div>
       <div className="btn-row wrap">
-        <button className="primary-btn" disabled={same} onClick={() => void restoreVersion(v)} title="Put this version back (undoable; the current state is kept as a version)">
+        <button className="primary-btn" disabled={same || ro} onClick={() => void restoreVersion(v)} title={ro ? 'The circuit is read-only right now' : 'Put this version back (undoable; the current state is kept as a version)'}>
           <RotateCcw size={14} /> Restore
         </button>
         <button className="secondary-btn" onClick={() => void saveAsFile()} title="Save this version as a separate file">
@@ -181,9 +184,19 @@ export function HistoryPanel() {
           return (
             <div key={v.id}>
               {head}
-              <button
+              {/* not a <button>: it holds the rename <input> while renaming, and Space must type there */}
+              <div
+                role="button"
+                tabIndex={0}
                 className={`history-row${v.id === picked ? ' active' : ''}${v.auto ? ' auto' : ''}`}
                 onClick={() => setPicked(v.id === picked ? null : v.id)}
+                onKeyDown={(e) => {
+                  if (e.target !== e.currentTarget) return;
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setPicked(v.id === picked ? null : v.id);
+                  } else if (e.key === 'F2') setRenaming(v.id);
+                }}
                 onDoubleClick={() => setRenaming(v.id)}
                 title={v.auto ? 'Automatic version · double-click to name it' : 'Double-click to rename'}
               >
@@ -212,7 +225,7 @@ export function HistoryPanel() {
                   <span className="history-label">{v.label || 'Autosave'}</span>
                 )}
                 <span className="history-time muted small">{timeOf(v.t)}</span>
-              </button>
+              </div>
             </div>
           );
         })}

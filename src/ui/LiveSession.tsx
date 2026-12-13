@@ -1,5 +1,5 @@
 import { Copy, CopyPlus, LogIn, LogOut, Radio } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { COLLAB_ENABLED, PEER_COLORS, isHost, joinSession, leaveSession, parseLink, setMyColor, setMyName, startSession, useCollab } from '../collab/session';
 import { toast, useStore } from '../store/store';
 import { ask } from './Ask';
@@ -42,6 +42,23 @@ export function LiveSession() {
   const [busy, setBusy] = useState(false);
   const [name, setName] = useState(me.name);
   const count = Object.keys(peers).length;
+  // the name shown follows the session's (set elsewhere, or normalised when saved); Esc cancels an edit
+  useEffect(() => setName(me.name), [me.name]);
+  const nameCancelled = useRef(false);
+  const nameRef = useRef<HTMLInputElement>(null);
+  // inside the dialog, its own Esc handler blurs the field before the field's key handler runs: note the cancel first
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && e.target === nameRef.current) nameCancelled.current = true;
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, []);
+  const doJoin = () => {
+    if (!parseLink(paste)) return;
+    void joinSession(paste);
+    setPaste('');
+  };
 
   const start = async () => {
     setBusy(true);
@@ -90,15 +107,14 @@ export function LiveSession() {
             <Radio size={14} /> Start live session
           </button>
           <div className="row-gap live-join">
-            <input className="input mono" placeholder="…or paste a session link to join" value={paste} onChange={(e) => setPaste(e.target.value)} />
-            <button
-              className="secondary-btn"
-              disabled={!parseLink(paste)}
-              onClick={() => {
-                void joinSession(paste);
-                setPaste('');
-              }}
-            >
+            <input
+              className="input mono"
+              placeholder="…or paste a session link to join"
+              value={paste}
+              onChange={(e) => setPaste(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && doJoin()}
+            />
+            <button className="secondary-btn" disabled={!parseLink(paste)} onClick={doJoin}>
               <LogIn size={14} /> Join
             </button>
           </div>
@@ -114,12 +130,28 @@ export function LiveSession() {
           <div className="row-gap live-me">
             <span className="muted small">Your name</span>
             <input
+              ref={nameRef}
               className="input"
               value={name}
               maxLength={40}
               onChange={(e) => setName(e.target.value)}
-              onBlur={() => setMyName(name)}
-              onKeyDown={(e) => e.key === 'Enter' && (e.currentTarget as HTMLInputElement).blur()}
+              onFocus={() => (nameCancelled.current = false)}
+              onBlur={() => {
+                if (nameCancelled.current) {
+                  nameCancelled.current = false;
+                  return setName(me.name);
+                }
+                if (name !== me.name) setMyName(name);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') e.currentTarget.blur();
+                else if (e.key === 'Escape') {
+                  e.stopPropagation();
+                  nameCancelled.current = true;
+                  setName(me.name);
+                  e.currentTarget.blur();
+                }
+              }}
             />
             <div className="swatches">
               {PEER_COLORS.map((c) => (

@@ -32,7 +32,7 @@ import {
   StretchHorizontal,
   StretchVertical,
 } from 'lucide-react';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { defaultHeadSize, frozenLabelOffsets, labelLook } from '../canvas/Scene';
 import { SymbolPreview } from '../canvas/SymbolGraphic';
 import { wireStyleFor } from '../model/wires';
@@ -86,6 +86,7 @@ const headOptions = (flip: boolean) =>
   (Object.keys(HEAD_TITLES) as HeadKind[]).map((k) => ({ value: k, label: <HeadIcon kind={k} flip={flip} />, title: HEAD_TITLES[k] }));
 
 function ArrangeBar({ count }: { count: number }) {
+  if (readOnly()) return null;
   return (
     <div className="arrange-bar">
       <button title="Rotate counter-clockwise (Alt+R)" onClick={() => A.rotateSelection(-90)}>
@@ -128,6 +129,7 @@ function ArrangeBar({ count }: { count: number }) {
 }
 
 function AlignBar() {
+  if (readOnly()) return null;
   return (
     <div className="arrange-bar">
       <button title="Align left (Alt+←)" onClick={() => A.align('left')}>
@@ -885,7 +887,10 @@ function WirePanel({ wires }: { wires: WireItem[] }) {
               A.updateItems(
                 targets,
                 (it) => {
-                  if (it.type === 'wire') it.style = { ...first.style };
+                  if (it.type !== 'wire') return;
+                  // a net whose first wire follows the default style makes every wire follow it
+                  if (first.style && Object.keys(first.style).length) it.style = { ...first.style };
+                  else delete it.style;
                 },
                 { allPages: true },
               );
@@ -979,10 +984,10 @@ function WirePanel({ wires }: { wires: WireItem[] }) {
             {!net.pins.length && <div className="empty-note small">No component pins on this net yet.</div>}
           </div>
           <div className="btn-row">
-            <button className="secondary-btn" onClick={() => select(goToItems(net.wires))}>
+            <button className="secondary-btn" data-ro-ok onClick={() => select(goToItems(net.wires))}>
               Select net
             </button>
-            <button className="secondary-btn" onClick={() => set({ highlight: S().highlight ? null : new Set(net.wires) })}>
+            <button className="secondary-btn" data-ro-ok onClick={() => set({ highlight: S().highlight ? null : new Set(net.wires) })}>
               Highlight (N)
             </button>
           </div>
@@ -1410,7 +1415,7 @@ function MultiPanel({ ids }: { ids: string[] }) {
             <TextInput value={doc.groups[group].name} focusKey="groupName" placeholder="Group name" onChange={(v) => A.renameGroup(group, v)} />
           </Field>
           <div className="btn-row">
-            <button className="secondary-btn" onClick={() => A.enterGroup(ids[0])}>
+            <button className="secondary-btn" data-ro-ok onClick={() => A.enterGroup(ids[0])}>
               Enter group
             </button>
             <button className="secondary-btn" onClick={() => A.ungroupSelection()}>
@@ -1700,6 +1705,44 @@ function ShapeToolPanel({ tool }: { tool: ShapeTool }) {
   );
 }
 
+/**
+ * In View mode / a view-only session nothing in the properties can be edited: every field and button is
+ * disabled (so neither clicks nor Tab reach it) except the folds and the buttons that only navigate
+ * (`data-ro-ok`: select / highlight the net, enter a group, present…). Done on the DOM so every panel
+ * is covered, including the ones added later.
+ */
+function useLockedControls(ref: React.RefObject<HTMLElement>, locked: boolean) {
+  useEffect(() => {
+    const root = ref.current;
+    if (!root) return;
+    const KEEP = '[data-ro-ok], .section-toggle, .more-toggle, .overflow-btn';
+    const apply = () => {
+      root.querySelectorAll<HTMLInputElement | HTMLButtonElement | HTMLSelectElement | HTMLTextAreaElement>('input, textarea, select, button').forEach((el) => {
+        if (locked) {
+          if (el.matches(KEEP) || el.disabled) return;
+          el.disabled = true;
+          el.dataset.roLocked = '1';
+        } else if (el.dataset.roLocked) {
+          el.disabled = false;
+          delete el.dataset.roLocked;
+        }
+      });
+    };
+    apply();
+    if (!locked) return;
+    const mo = new MutationObserver(apply);
+    mo.observe(root, { childList: true, subtree: true });
+    return () => {
+      mo.disconnect();
+      // back to editable
+      root.querySelectorAll<HTMLElement & { disabled: boolean }>('[data-ro-locked]').forEach((el) => {
+        el.disabled = false;
+        delete el.dataset.roLocked;
+      });
+    };
+  }, [ref, locked]);
+}
+
 export function Inspector() {
   const selection = useStore((s) => s.selection);
   const doc = useStore((s) => s.doc);
@@ -1707,6 +1750,7 @@ export function Inspector() {
   const width = usePanelWidth('right', useStore((s) => s.prefs.rightWidth));
   const scrollRef = useRef<HTMLDivElement>(null);
   const locked = useStore(readOnly);
+  useLockedControls(scrollRef, locked);
   const symbolMode = useStore((st) => !!st.symbolSession);
   // with nothing selected, a drawing tool shows its settings for the next thing it adds
   const tool = useStore((s) => s.tool);
@@ -1717,18 +1761,18 @@ export function Inspector() {
   const ownTab = toolPanel ? `${TOOL_NAMES[tool]} tool` : items.length ? 'Properties' : null;
   let body: JSX.Element;
   if (docTab || !ownTab) body = symbolMode ? <SymbolProps /> : <DocumentPanel />;
-  else if (items.length === 1 && isPin(items[0])) body = <PinPanel c={items[0]} />;
+  else if (items.length === 1 && isPin(items[0])) body = <PinPanel key={items[0].id} c={items[0]} />;
   else if (toolPanel) body = tool === 'wire' ? <WireToolPanel /> : <ShapeToolPanel tool={tool as ShapeTool} />;
-  else if (items.length === 1 && items[0].type === 'component') body = <ComponentPanel c={items[0]} />;
+  else if (items.length === 1 && items[0].type === 'component') body = <ComponentPanel key={items[0].id} c={items[0]} />;
   else if (items.every((i) => i.type === 'wire' || i.type === 'junction') && items.some((i) => i.type === 'wire'))
-    body = <WirePanel wires={items.filter((i): i is WireItem => i.type === 'wire')} />;
-  else if (items.every((i) => i.type === 'shape' && i.kind === 'frame')) body = <FramePanel shapes={items as ShapeItem[]} />;
-  else if (items.every((i) => i.type === 'shape' && (i.kind === 'ink' || i.kind === 'callout'))) body = <ExplainShapePanel shapes={items as ShapeItem[]} />;
-  else if (items.every((i) => i.type === 'shape')) body = <ShapePanel shapes={items as ShapeItem[]} />;
-  else if (items.every((i) => i.type === 'junction')) body = <JunctionPanel junctions={items as JunctionItem[]} />;
+    body = <WirePanel key={items.length === 1 ? items[0].id : undefined} wires={items.filter((i): i is WireItem => i.type === 'wire')} />;
+  else if (items.every((i) => i.type === 'shape' && i.kind === 'frame')) body = <FramePanel key={items.length === 1 ? items[0].id : undefined} shapes={items as ShapeItem[]} />;
+  else if (items.every((i) => i.type === 'shape' && (i.kind === 'ink' || i.kind === 'callout'))) body = <ExplainShapePanel key={items.length === 1 ? items[0].id : undefined} shapes={items as ShapeItem[]} />;
+  else if (items.every((i) => i.type === 'shape')) body = <ShapePanel key={items.length === 1 ? items[0].id : undefined} shapes={items as ShapeItem[]} />;
+  else if (items.every((i) => i.type === 'junction')) body = <JunctionPanel key={items.length === 1 ? items[0].id : undefined} junctions={items as JunctionItem[]} />;
   else body = <MultiPanel ids={selection} />;
   return (
-    <aside className={locked ? 'panel right-panel read-only' : 'panel right-panel'} style={{ width }}>
+    <aside className={locked ? 'panel right-panel read-only' : 'panel right-panel'} style={{ '--pw': `${width}px` } as CSSProperties}>
       <PanelResizer side="right" />
       <div className="tabs">
         {ownTab && (

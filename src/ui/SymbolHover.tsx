@@ -50,6 +50,30 @@ export function SymbolPopup({
 
   useEffect(() => setActive(def), [def]);
 
+  const options = variants.length ? [def, ...variants] : [];
+  const hasTypes = options.length > 1;
+
+  // a pinned picker takes the keyboard: arrows choose a type, Enter places it, Esc closes it
+  const keys = useRef({ options, active, onPick, onClose });
+  keys.current = { options, active, onPick, onClose };
+  useEffect(() => {
+    if (!pinned) return;
+    const onKey = (e: KeyboardEvent) => {
+      const k = keys.current;
+      const at = Math.max(0, k.options.findIndex((o) => o.id === k.active.id));
+      const go = (d: number) => k.options.length > 1 && setActive(k.options[(at + d + k.options.length) % k.options.length]);
+      if (e.key === 'ArrowDown' || e.key === 'ArrowRight') go(1);
+      else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') go(-1);
+      else if (e.key === 'Enter') k.onPick(k.active);
+      else if (e.key === 'Escape') k.onClose();
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [pinned]);
+
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -64,9 +88,6 @@ export function SymbolPopup({
     top = Math.max(8, top);
     setPos({ left, top });
   }, [anchor, active, variants.length]);
-
-  const options = variants.length ? [def, ...variants] : [];
-  const hasTypes = options.length > 1;
 
   const card = (
     <div

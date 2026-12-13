@@ -93,12 +93,24 @@ export function Tooltips() {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let lastHidden = 0;
     let shown = false;
+    // a tooltip whose element is removed from the page (a panel closing under the pointer) goes with it
+    let watcher: MutationObserver | undefined;
+    const stopWatching = () => {
+      watcher?.disconnect();
+      watcher = undefined;
+    };
     const show = (el: HTMLElement) => {
       const text = el.dataset.tip;
       if (!text || !el.isConnected) return;
       const { label, keys } = parseTip(text);
       shown = true;
       setTip({ label, keys, desc: el.dataset.tipDesc ?? '', rect: el.getBoundingClientRect() });
+      if (!watcher) {
+        watcher = new MutationObserver(() => {
+          if (shown && current && !current.isConnected) hide();
+        });
+        watcher.observe(document.body, { childList: true, subtree: true });
+      }
     };
     /** The element whose title is taken over right now. */
     let held: HTMLElement | null = null;
@@ -106,18 +118,28 @@ export function Tooltips() {
       if (held) release(held);
       held = null;
     };
-    const hide = () => {
+    function hide() {
+      stopWatching();
       clearTimeout(timer);
       if (shown) lastHidden = performance.now();
       shown = false;
       current = null;
       letGo();
       setTip(null);
+    }
+    /** React gave the held element a new `title` (a toggled button): take that over too, and show it if the old one was up. */
+    const readopt = (el: HTMLElement) => {
+      if (!el.hasAttribute('title')) return;
+      adopt(el);
+      if (shown && current === el) {
+        if (el.dataset.tip) show(el);
+        else hide();
+      }
     };
     const onOver = (e: PointerEvent) => {
       if (e.pointerType === 'touch') return;
       const el = tipTarget(e.target);
-      if (el && el === held) return;
+      if (el && el === held) return readopt(el);
       letGo();
       if (el) held = el;
       const raw = el ? adopt(el) : '';
@@ -154,8 +176,11 @@ export function Tooltips() {
       clearTimeout(timer);
       if (shown) {
         shown = false;
+        stopWatching();
         setTip(null);
       }
+      // the click may re-render the element with a new title
+      if (held) requestAnimationFrame(() => held && held.isConnected && readopt(held));
     };
     window.addEventListener('pointerover', onOver, true);
     window.addEventListener('pointerout', onOut, true);
@@ -165,6 +190,7 @@ export function Tooltips() {
     window.addEventListener('blur', hide);
     return () => {
       clearTimeout(timer);
+      stopWatching();
       letGo();
       window.removeEventListener('pointerover', onOver, true);
       window.removeEventListener('pointerout', onOut, true);

@@ -4,6 +4,7 @@ import type { SvgDrawing } from '../io/svgImport';
 import type { GridFitPreview } from '../model/gridFit';
 import { DEFAULT_SVG_IMPORT, type SvgImportOptions } from '../model/svgDrawing';
 import { Segmented } from './controls';
+import { useModalOpen } from './modalState';
 
 /*
  * Asks how an SVG should come in (wires or lines, polygons, shapes, symbol
@@ -56,6 +57,18 @@ if (typeof window !== 'undefined' && window.addEventListener) {
     (e) => {
       if (!useSvgAsk.getState().q) return;
       e.stopImmediatePropagation();
+      // Tab cycles inside the dialog rather than wandering off to the app behind it
+      if (e.key === 'Tab') {
+        const all = [...document.querySelectorAll<HTMLElement>('.svg-import button:not(:disabled), .svg-import [href], .svg-import input:not(:disabled), .svg-import select, .svg-import textarea')];
+        if (!all.length) return e.preventDefault();
+        const inside = !!document.activeElement?.closest('.svg-import');
+        const edge = e.shiftKey ? all[0] : all[all.length - 1];
+        if (!inside || document.activeElement === edge) {
+          e.preventDefault();
+          (e.shiftKey ? all[all.length - 1] : all[0]).focus();
+        }
+        return;
+      }
       if (e.key !== 'Escape') return;
       e.preventDefault();
       answer(null);
@@ -80,6 +93,7 @@ function gridNote(fit: GridFitPreview, how: 'refine' | 'snap'): string {
 
 export function SvgImportHost() {
   const q = useSvgAsk((s) => s.q);
+  useModalOpen(!!q);
   if (!q) return null;
   return <SvgImportDialog key={q.name} q={q} />;
 }

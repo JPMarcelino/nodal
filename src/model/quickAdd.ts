@@ -1,4 +1,4 @@
-import { componentBounds, pointInRect, rectsIntersect, segmentIntersectsRect, sideVector, toWorld } from './geometry';
+import { componentBounds, eq, pointInRect, projectOnSegment, rectsIntersect, segmentIntersectsRect, sideVector, toWorld } from './geometry';
 import { instanceSymbol } from './registry';
 import type { CircuitDoc, ComponentItem, Point, Rect } from './types';
 import { portPosition, wirePolyline } from './wires';
@@ -110,10 +110,33 @@ export function planQuickAdd(doc: CircuitDoc, src: ComponentItem, d: Point, grid
     if (!free(body)) continue;
     // a straight run through another part is routed round it instead
     const start = from.pt;
-    const route = bodies.some((b) => b.id !== src.id && segmentIntersectsRect(start, q, inset(b.r, 0.5)));
+    const route = bodies.some((b) => b.id !== src.id && segmentIntersectsRect(start, q, inset(b.r, 0.5))) || touchesNet(start, q, dots, wires);
     return { rot, x, y, from, to: { port: to.port, pt: q, dir: to.dir }, route };
   }
   return 'No free spot that way';
+}
+
+/**
+ * Would a straight wire from `start` to `q` connect to something on the way: a solder dot on it,
+ * a wire end or bend resting on it, or a wire running along it? (Only `start` itself may touch.)
+ */
+function touchesNet(start: Point, q: Point, dots: Point[], wires: Point[][]): boolean {
+  const on = (p: Point) => !eq(p, start) && projectOnSegment(p, start, q).d < 0.5;
+  if (dots.some(on)) return true;
+  for (const pts of wires) {
+    if (pts.length < 2) continue;
+    if (on(pts[0]) || on(pts[pts.length - 1])) return true;
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1];
+      const b = pts[i];
+      // a stretch of wire lying along the new one (both its ends on the line, overlapping it)
+      const pa = projectOnSegment(a, start, q);
+      const pb = projectOnSegment(b, start, q);
+      const line = (p: Point) => Math.abs((q.x - start.x) * (p.y - start.y) - (q.y - start.y) * (p.x - start.x)) < 0.5 * Math.hypot(q.x - start.x, q.y - start.y);
+      if (line(a) && line(b) && (pa.d < 0.5 || pb.d < 0.5) && !eq(pa.pt, pb.pt)) return true;
+    }
+  }
+  return false;
 }
 
 /** Look and user-set details a chained copy carries over (as duplicating would). */

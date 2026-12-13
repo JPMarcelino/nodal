@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
-import { SWATCHES, swatchBg, swatchTitle } from './controls';
+import { NativeColor, SWATCHES, swatchBg, swatchTitle } from './controls';
 import { restyle } from './StyleSection';
 import { lookKeys, lookOf, strokeNoun } from '../model/style';
 import { DASH_OPTIONS, dashArray } from '../model/dash';
@@ -143,14 +143,8 @@ export function QuickColor({
           ))}
           <label className="qe-pal custom" title="Any colour">
             +
-            <input
-              type="color"
-              value={/^#[0-9a-f]{6}$/i.test(shown) ? shown : '#7aa2f7'}
-              onChange={(e) => {
-                onChange(e.target.value);
-                setOpen(false);
-              }}
-            />
+            {/* stays open while the colour is dragged; one change, written when the picker closes */}
+            <NativeColor value={/^#[0-9a-f]{6}$/i.test(shown) ? shown : '#7aa2f7'} onCommit={onChange} />
           </label>
         </div>
       )}
@@ -358,6 +352,36 @@ export function HoverEdit({
   if (keys.has('opacity'))
     sizes.push({ value: Math.round((look.opacity ?? 1) * 100), min: 10, max: 100, step: 10, title: 'Opacity', suffix: '%', set: (v) => set({ opacity: v / 100 }) });
 
+  // Leaving the card while a palette is open (into the OS colour picker, say) must not take the card away
+  // with it: the leave waits until the palette is closed and the pointer is somewhere else.
+  const deferred = useRef(false);
+  const leaveRef = useRef(onLeave);
+  leaveRef.current = onLeave;
+  useEffect(() => {
+    const check = (e: PointerEvent) => {
+      if (!deferred.current) return;
+      const inside = !!ref.current?.contains(e.target as Node);
+      if (inside) {
+        deferred.current = false;
+        return;
+      }
+      // a click elsewhere ends it at once; a mere move waits for the palette to close
+      if (e.type === 'pointermove' && ref.current?.querySelector('.qe-palette')) return;
+      deferred.current = false;
+      leaveRef.current();
+    };
+    window.addEventListener('pointermove', check, true);
+    window.addEventListener('pointerdown', check, true);
+    return () => {
+      window.removeEventListener('pointermove', check, true);
+      window.removeEventListener('pointerdown', check, true);
+    };
+  }, []);
+  const leave = () => {
+    if (ref.current?.querySelector('.qe-palette')) deferred.current = true;
+    else onLeave();
+  };
+
   const more = () => {
     select([id]);
     setState({ rightPanel: true });
@@ -371,8 +395,11 @@ export function HoverEdit({
       onPointerDown={(e) => e.stopPropagation()}
       onPointerMove={(e) => e.stopPropagation()}
       onPointerUp={(e) => e.stopPropagation()}
-      onPointerEnter={onEnter}
-      onPointerLeave={onLeave}
+      onPointerEnter={() => {
+        deferred.current = false;
+        onEnter();
+      }}
+      onPointerLeave={leave}
       role="toolbar"
       aria-label={`${name} quick style`}
     >

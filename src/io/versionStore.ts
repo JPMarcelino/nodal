@@ -2,7 +2,7 @@ import { normalizePages } from '../model/pages';
 import { migrateItems, safeColour, uid } from '../model/doc';
 import type { CircuitDoc } from '../model/types';
 import { pruneAutos, sameContent, type Version } from '../model/versions';
-import { S, inGesture, mutate, set, sharedDoc, toast, useStore } from '../store/store';
+import { S, inGesture, mutate, readOnly, readOnlyNotice, set, sharedDoc, toast, useStore } from '../store/store';
 
 /*
  * Version history: restore points of each document, kept in IndexedDB on this
@@ -146,6 +146,8 @@ export function defaultLabel(t = Date.now()): string {
 
 /** Puts a version's content back into the open document; the current state is kept as a version first. */
 export async function restoreVersion(v: Version) {
+  // nothing may change the circuit now: no backup version of it, no "restored" message
+  if (readOnly()) return readOnlyNotice();
   // restoring under a running drag would be discarded by its next update
   if (inGesture()) return toast('Finish the drag first, then restore the version', 'info');
   // the history follows the circuit behind the symbol editor page: restoring there would replace the page
@@ -156,7 +158,7 @@ export async function restoreVersion(v: Version) {
   } catch {
     /* restoring matters more than the backup */
   }
-  mutate((d) => {
+  const ok = mutate((d) => {
     d.name = v.doc.name;
     // a version saved before the loader sanitised page colours may still carry
     // a crafted background: clean it here as well as in normalizeDoc
@@ -169,6 +171,7 @@ export async function restoreVersion(v: Version) {
     d.symbols = v.doc.symbols;
     d.pages = restored.pages;
   }, [], { allPages: true });
+  if (!ok) return;
   // the group you were inside may not exist in the restored version
   set({ scope: undefined });
   toast('Version restored · Undo brings back what was there', 'success');

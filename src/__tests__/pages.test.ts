@@ -210,20 +210,24 @@ describe('page switches during a gesture', () => {
     expect(S().past).toHaveLength(1);
   });
 
-  it('ignores undo and redo mid-drag', async () => {
+  it('undo mid-drag drops the drag first, then undoes the last step', async () => {
     const { store, aid } = await gestureDoc();
-    const { S, mutate, beginGesture, gestureUpdate, endGesture, undo, redo } = store;
+    const { S, mutate, beginGesture, gestureUpdate, endGesture, undo, redo, inGesture } = store;
     mutate((d) => void (((d.items[aid] as unknown as { x: number }).x = 10)));
     expect(S().past).toHaveLength(1);
     beginGesture();
     gestureUpdate(moveTo(aid, 50));
     undo();
+    // the drag is gone (never recorded) and the edit before it is undone
+    expect(inGesture()).toBe(false);
+    expect(xOf(S().doc, aid)).toBe(0);
+    expect(S().past).toHaveLength(0);
     redo();
-    expect(xOf(S().doc, aid)).toBe(50);
+    expect(xOf(S().doc, aid)).toBe(10);
     expect(S().past).toHaveLength(1);
+    // the drag's own release afterwards records nothing
     endGesture(true);
-    expect(xOf(S().doc, aid)).toBe(50);
-    expect(S().past).toHaveLength(2);
+    expect(S().past).toHaveLength(1);
   });
 
   it('replaceDoc drops a running gesture instead of being clobbered by it', async () => {

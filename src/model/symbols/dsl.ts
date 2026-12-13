@@ -1,7 +1,39 @@
 import type { SymbolPage } from '../symbolPage';
 import type { Fill, FieldDef, PortDef, Prim, PrimStyle, Side, SymbolDef, VariantRef } from '../types';
 
-const COLOUR = /^(#[0-9a-f]{3,8}|[a-z]+)$/i;
+/**
+ * A colour a primitive may carry: hex, a name, or a CSS colour function (rgb(), hsl(), oklch()…).
+ * Function arguments are limited to numbers, units and separators, so nothing else (quotes,
+ * braces, `;`, url(…)) can ride along into the drawn SVG.
+ */
+const COLOUR = /^(#[0-9a-f]{3,8}|[a-z]+|(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\([\d\s.,%a-z/+-]{1,80}\))$/i;
+
+/**
+ * Splits DSL text into commands: at newlines and at `;`, except a `;` escaped as `\;` (text
+ * commands write a `;` in their text that way, see primsToDsl).
+ */
+function commands(src: string): string[] {
+  const out: string[] = [];
+  let cur = '';
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    if (ch === '\\' && (src[i + 1] === ';' || src[i + 1] === '\\')) {
+      cur += ch + src[++i];
+      continue;
+    }
+    if (ch === '\n' || ch === ';') {
+      out.push(cur);
+      cur = '';
+      continue;
+    }
+    cur += ch;
+  }
+  out.push(cur);
+  return out;
+}
+
+const escapeText = (t: string) => t.replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/[\r\n]+/g, ' ');
+const unescapeText = (t: string) => t.replace(/\\([\\;])/g, '$1');
 
 /**
  * Symbol DSL — one command per line (or separated by `;`). Coordinates are in
@@ -30,7 +62,7 @@ export function parseDraw(src: string): Prim[] {
   const style: PrimStyle = {};
   // every primitive takes the style in force where it is drawn
   const prims = { push: (p: Prim) => out.push({ ...p, ...style, ...(p.dash ? { dash: true } : {}) } as Prim) };
-  for (const raw of src.split(/[\n;]/)) {
+  for (const raw of commands(src)) {
     const line = raw.trim();
     if (!line || line.startsWith('#')) continue;
     const m = /^([A-Z]{1,2})\s*(.*)$/.exec(line);
@@ -60,7 +92,7 @@ export function parseDraw(src: string): Prim[] {
       const tm = /^(-?[\d.]+)\s+(-?[\d.]+)\s+([\d.]+)\s+([sme])\s+(.*)$/.exec(rest);
       if (!tm) throw new Error(`Bad text "${line}"`);
       const anchor = tm[4] === 's' ? 'start' : tm[4] === 'e' ? 'end' : 'middle';
-      prims.push({ t: 'text', x: +tm[1], y: +tm[2], size: +tm[3], anchor, text: tm[5] });
+      prims.push({ t: 'text', x: +tm[1], y: +tm[2], size: +tm[3], anchor, text: unescapeText(tm[5]) });
       continue;
     }
     const n = rest.split(/[\s,]+/).filter(Boolean).map(Number);
@@ -342,7 +374,7 @@ export function primsToDsl(prims: Prim[]): string {
         out.push(`P${mod(p.fill)} ${p.d}`);
         break;
       case 'text':
-        out.push(`T ${r(p.x)} ${r(p.y)} ${p.size} ${p.anchor[0]} ${p.text}`);
+        out.push(`T ${r(p.x)} ${r(p.y)} ${p.size} ${p.anchor[0]} ${escapeText(p.text)}`);
         break;
     }
   }

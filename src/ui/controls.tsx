@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, typ
 import { ChevronRight, MoreHorizontal, Pipette } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { keysFor, prettyKey } from '../store/commands';
+import { readOnly, useStore } from '../store/store';
 
 /** Pure black is the theme-aware "ink" (black on paper, cream on the dark theme). */
 export const INK = '#000000';
@@ -41,8 +42,30 @@ export function TextInput({
   math?: boolean;
 }) {
   const [v, setV] = useState(value);
+  // Esc reverts the draft; the blur it triggers must not commit anything
+  const cancelled = useRef(false);
   useEffect(() => setV(value), [value]);
-  const commit = () => v !== value && onChange(v);
+  // reads the field itself, not the render's `v`: a value written right before the blur (the equation zone does) is still current there
+  const commit = (raw: string) => raw !== value && onChange(raw);
+  const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+    const el = e.currentTarget;
+    if (e.key === 'Enter' && !(multiline && e.shiftKey)) {
+      // Enter finishes (like the canvas editors); Shift+Enter starts a new line. The blur commits, once.
+      e.preventDefault();
+      el.blur();
+    } else if (e.key === 'Escape') {
+      cancelled.current = true;
+      setV(value);
+      el.blur();
+    }
+  };
+  const onBlur = (e: React.FocusEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+    if (cancelled.current) {
+      cancelled.current = false;
+      return;
+    }
+    commit(e.currentTarget.value);
+  };
   if (multiline)
     return (
       <textarea
@@ -52,15 +75,9 @@ export function TextInput({
         placeholder={placeholder}
         data-math={math || undefined}
         onChange={(e) => setV(e.target.value)}
-        onBlur={commit}
-        onKeyDown={(e) => {
-          // Enter finishes (like the canvas editors); Shift+Enter starts a new line
-          if (e.key === 'Enter' && !e.shiftKey) {
-            e.preventDefault();
-            (e.target as HTMLElement).blur();
-          }
-          if (e.key === 'Escape') (e.target as HTMLElement).blur();
-        }}
+        onFocus={() => (cancelled.current = false)}
+        onBlur={onBlur}
+        onKeyDown={onKeyDown}
       />
     );
   return (
@@ -71,17 +88,9 @@ export function TextInput({
       data-focus={focusKey}
       data-math={math || undefined}
       onChange={(e) => setV(e.target.value)}
-      onBlur={commit}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') {
-          commit();
-          (e.target as HTMLElement).blur();
-        }
-        if (e.key === 'Escape') {
-          setV(value);
-          setTimeout(() => (e.target as HTMLElement).blur());
-        }
-      }}
+      onFocus={() => (cancelled.current = false)}
+      onBlur={onBlur}
+      onKeyDown={onKeyDown}
     />
   );
 }
@@ -149,6 +158,8 @@ export function NumberInput({
 export function Slider({ value, onChange, min, max, step = 0.01 }: { value: number; onChange: (v: number) => void; min: number; max: number; step?: number }) {
   const [v, setV] = useState(value);
   useEffect(() => setV(value), [value]);
+  // the thumb follows the pointer live; the document is written once, when the drag (or key press) ends
+  const commit = (n: number) => (n !== value ? onChange(n) : setV(value));
   return (
     <input
       type="range"
@@ -158,8 +169,10 @@ export function Slider({ value, onChange, min, max, step = 0.01 }: { value: numb
       step={step}
       value={v}
       onChange={(e) => setV(+e.target.value)}
-      onPointerUp={() => v !== value && onChange(v)}
-      onKeyUp={() => v !== value && onChange(v)}
+      onPointerUp={(e) => commit(+e.currentTarget.value)}
+      onPointerCancel={() => setV(value)}
+      onKeyUp={(e) => commit(+e.currentTarget.value)}
+      onBlur={(e) => commit(+e.currentTarget.value)}
     />
   );
 }
@@ -215,6 +228,44 @@ export function EyedropperButton({ onPick, onBefore }: { onPick: (hex: string) =
     >
       <Pipette size={13} />
     </button>
+  );
+}
+
+/**
+ * The OS colour picker. Dragging inside it fires an `input` event per frame; only the
+ * final colour (the native `change`, or closing the popover) is written, as one undo step.
+ */
+export function NativeColor({ value, onCommit }: { value: string; onCommit: (c: string) => void }) {
+  const [draft, setDraft] = useState(value);
+  const ref = useRef<HTMLInputElement>(null);
+  const pending = useRef<string | null>(null);
+  const commitRef = useRef(onCommit);
+  commitRef.current = onCommit;
+  useEffect(() => setDraft(value), [value]);
+  useEffect(() => {
+    const el = ref.current;
+    const flush = () => {
+      if (pending.current === null) return;
+      const c = pending.current;
+      pending.current = null;
+      commitRef.current(c);
+    };
+    el?.addEventListener('change', flush);
+    return () => {
+      el?.removeEventListener('change', flush);
+      flush();
+    };
+  }, []);
+  return (
+    <input
+      ref={ref}
+      type="color"
+      value={draft}
+      onChange={(e) => {
+        pending.current = e.target.value;
+        setDraft(e.target.value);
+      }}
+    />
   );
 }
 
@@ -341,7 +392,7 @@ export function ColorInput({
             ))}
             <label className="swatch custom" title="Custom colour">
               +
-              <input type="color" value={/^#[0-9a-f]{6}/i.test(value) ? value.slice(0, 7) : '#7aa2f7'} onChange={(e) => onChange(e.target.value)} />
+              <NativeColor value={/^#[0-9a-f]{6}/i.test(value) ? value.slice(0, 7) : '#7aa2f7'} onCommit={onChange} />
             </label>
             {/* closes first, so the popover isn't in the way of what you pick */}
             <EyedropperButton onBefore={() => setOpen(false)} onPick={onChange} />
@@ -428,6 +479,8 @@ export interface MenuItem {
   hint?: string;
   /** Draws a line above this entry. */
   divider?: boolean;
+  /** Still offered while the circuit is read-only (it changes nothing in it). */
+  view?: boolean;
 }
 
 /**
@@ -437,12 +490,21 @@ export interface MenuItem {
 export function OverflowMenu({ items, title = 'More actions' }: { items: (MenuItem | false | null | undefined)[]; title?: string }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLSpanElement>(null);
+  const popRef = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<CSSProperties>({ visibility: 'hidden' });
   useEffect(() => {
     if (!open) return;
     const away = (e: PointerEvent) => {
-      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+      const t = e.target as Node;
+      if (!ref.current?.contains(t) && !popRef.current?.contains(t)) setOpen(false);
     };
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    // Esc closes only this menu, not whatever the canvas would do with it (deselect)
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      setOpen(false);
+    };
     window.addEventListener('pointerdown', away, true);
     window.addEventListener('keydown', esc, true);
     return () => {
@@ -450,33 +512,61 @@ export function OverflowMenu({ items, title = 'More actions' }: { items: (MenuIt
       window.removeEventListener('keydown', esc, true);
     };
   }, [open]);
-  const list = items.filter(Boolean) as MenuItem[];
+  // portalled to the body (the scrolling inspector would clip it), right-aligned under the button, flipped above when short of room
+  useLayoutEffect(() => {
+    if (!open) return;
+    const place = () => {
+      const a = ref.current?.getBoundingClientRect();
+      const p = popRef.current;
+      if (!a || !p) return;
+      const m = 8;
+      const w = p.offsetWidth;
+      const h = p.offsetHeight;
+      let top = a.bottom + 4;
+      if (top + h > window.innerHeight - m && a.top - 4 - h >= m) top = a.top - 4 - h;
+      top = Math.max(m, Math.min(top, window.innerHeight - m - h));
+      const left = Math.max(m, Math.min(a.right - w, window.innerWidth - m - w));
+      setPos({ top, left });
+    };
+    place();
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    return () => {
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place, true);
+      setPos({ visibility: 'hidden' });
+    };
+  }, [open]);
+  const ro = useStore(readOnly);
+  const list = (items.filter(Boolean) as MenuItem[]).filter((m) => !ro || m.view);
   if (!list.length) return null;
   return (
     <span className="overflow" ref={ref}>
       <button type="button" className={open ? 'icon-btn overflow-btn open' : 'icon-btn overflow-btn'} title={title} aria-label={title} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
         <MoreHorizontal size={14} />
       </button>
-      {open && (
-        <div className="overflow-menu" role="menu">
-          {list.map((m) => (
-            <button
-              key={m.label}
-              type="button"
-              role="menuitem"
-              className={m.divider ? 'overflow-item divided' : 'overflow-item'}
-              disabled={m.disabled}
-              title={m.hint}
-              onClick={() => {
-                setOpen(false);
-                m.onClick();
-              }}
-            >
-              {m.label}
-            </button>
-          ))}
-        </div>
-      )}
+      {open &&
+        createPortal(
+          <div className="overflow-menu" role="menu" ref={popRef} style={pos}>
+            {list.map((m) => (
+              <button
+                key={m.label}
+                type="button"
+                role="menuitem"
+                className={m.divider ? 'overflow-item divided' : 'overflow-item'}
+                disabled={m.disabled}
+                title={m.hint}
+                onClick={() => {
+                  setOpen(false);
+                  m.onClick();
+                }}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>,
+          document.body,
+        )}
     </span>
   );
 }
