@@ -6,23 +6,25 @@ Coordinates: world px, x right, y DOWN, grid 10. A part's "at" is its centre. 2-
 Pins: "R1.2" or "U1.TRIG" = part ref + "." + pin id or name.
 
 Workflow:
-1. symbols_search to find symbol ids + pin names (resistor, capacitor, led, npn, opamp, ne555, gnd, vcc, net-label...).
-2. circuit_build with ALL ops in one call: place parts (at/beside), then connect / net pins (auto-routed around parts). Use gnd / vcc symbols (value = rail name) on pins instead of long supply wires; net-label symbols with the same value join nets. Later ops may use "$0" (id of op 0), "$0.2" (pin 2 of the part op 0 placed).
-3. Read the returned health (ERC + layout). circuit_inspect for exact pin coords/nets; circuit_check for details; fix with more circuit_build ops (move, rotate, update, delete, reroute...). circuit_file undo/redo if needed.
-4. viewer_open (give the URL to the human) and circuit_view to see the drawing (PNG when a viewer tab is open).
-5. human_feedback {wait:true, prompt:"..."} to let the human mark up the circuit and press Send/Approve. Annotations come grounded (which parts a loop encircles, which pins a line joins, which net a note sits on). Adapt, then human_clear the resolved ones.
+1. symbols_search to find symbol ids + pin names (resistor, capacitor, led, npn, nmos, opamp, ne555, gnd, vcc, net-label...; aliases like cap, op-amp, 555 work).
+2. circuit_build with ALL ops in one call: place parts (at / beside / pin_at), then connect / net pins (auto-routed around parts). Tie pins to rails with op rail (gnd / vcc / net-label symbols placed off each pin and wired) instead of long supply wires; net-labels with the same value join nets, also across pages. Later ops may use "$0" (id of op 0), "$0.2" (pin 2 of the part op 0 placed). dry_run:true tries ops without keeping them.
+3. Read the returned health + delta {fixed, introduced}. circuit_inspect for exact pin coords/nets; circuit_check for details; fix with more ops (move, rotate, update, delete, reroute...). circuit_file undo/redo if needed.
+4. viewer_open (give the URL to the human) and circuit_view to see the drawing (PNG when a viewer tab is open; grid / annotate overlay coordinates, refs, pins, ERC).
+5. human_feedback {wait:true, prompt:"..."} to let the human mark up the circuit and press Send/Approve. Annotations come grounded (what a loop encircles, what a line/arrow joins or points at, which pin/net a note sits on). Adapt, then human_clear the resolved ones.
 If any result contains _human_feedback, the human added something: call human_feedback before continuing.`;
 
 export const OPS_DOC = `ops for circuit_build (each {op, ...}; all run as one undoable step, any error rolls back all):
-place {symbol, ref?, value?, at:[x,y] | beside:{of:"R1", side:right|left|above|below, gap:40}, rot?, flip?, props?, snap?=true}
+place {symbol, ref?, value?, at:[x,y] | beside:{of:"R1", side:right|left|above|below, gap?:40} | pin_at:{pin:"1", at:[x,y]}, rot?, flip?, props?, snap?=true}
 connect {from, to, via?:[[x,y]...], angle?: ortho|45|any, route?=true, label?}  ends: "R1.2" | [x,y] (snaps to pin/wire/junction there) | {wire:id, at:[x,y]} | {junction:id}
 net {pins:["R1.2","C1.1","U1.IN"], label?}  joins pins with the shortest wire tree
+rail {pins:["V1.-","C1.2"], symbol?:gnd|vcc|vee|net-label, value?:"+5V", gap?:30}  a rail symbol off each pin, wired
 wire {points:[[x,y],...], label?}  explicit path
 junction {at:[x,y]}   label {wire:id | pin:"R1.2", text}
 move {ids, by:[dx,dy] | to:[x,y], detach?}   rotate {ids, deg:90|-90|180}   flip {ids, axis:x|y}
 align {ids, mode:left|hcenter|right|top|vcenter|bottom}   distribute {ids, axis:x|y}
-update {ids, set:{value, ref, at, rot, props, ...}, unset?}   swap {id, symbol}   delete {ids}
-shape {kind:rect|zone|ellipse|polygon|line|arrow|text|ink|callout|frame, at:[x,y], size:[w,h], text?, points?, from?, to?, fill?, stroke?}
+update {ids, set:{value, ref, at, rot, flip, props, ...}, unset?}   swap {id, symbol}   delete {ids}
+duplicate {ids, by?:[dx,dy]}  copies with their wires, fresh refs   group {ids, name?}   ungroup {id: group id | ids}
+shape {kind:rect|zone|ellipse|polygon|line|arrow|text|ink|callout|frame, at:[x,y], size:[w,h], text?, points?, from?, to?, fill?, stroke?, fontSize?, bold?}
 note {text, target:"R1" | at:[x,y]}  numbered callout
 reroute {ids?}  (all wires of the page by default)   unsolder {junction | pin:"R1.2"}
 symbol {name, w, h, draw, ports, prefix?, id?}  (see symbol_define)   annotate {}  renumber refs

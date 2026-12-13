@@ -19,9 +19,14 @@ export class WsConn {
   private parts: any[] = [];
   private partsLen = 0;
 
-  constructor(private socket: any) {
+  constructor(
+    private socket: any,
+    head?: any,
+  ) {
     socket.setNoDelay?.(true);
     socket.on('data', (d: any) => this.feed(d));
+    // bytes the client sent right behind its handshake (already read off the socket by node:http)
+    if (head?.length) queueMicrotask(() => this.feed(Buffer.from(head)));
     socket.on('close', () => this.closed());
     socket.on('error', () => this.closed());
   }
@@ -118,8 +123,8 @@ export class WsConn {
   }
 }
 
-/** Completes the handshake of an HTTP upgrade request; null when it is not a WebSocket request. */
-export function acceptUpgrade(req: any, socket: any): WsConn | null {
+/** Completes the handshake of an HTTP upgrade request (`head`: the upgrade event's first bytes); null when it is not a WebSocket request. */
+export function acceptUpgrade(req: any, socket: any, head?: any): WsConn | null {
   const key = req.headers['sec-websocket-key'];
   if (String(req.headers.upgrade ?? '').toLowerCase() !== 'websocket' || typeof key !== 'string') {
     socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
@@ -127,5 +132,5 @@ export function acceptUpgrade(req: any, socket: any): WsConn | null {
   }
   const accept = createHash('sha1').update(key + GUID).digest('base64');
   socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
-  return new WsConn(socket);
+  return new WsConn(socket, head);
 }

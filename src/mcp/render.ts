@@ -1,3 +1,4 @@
+import { buildVisionOverlay } from '../agent/overlay';
 import { exportBox, exportSvg, type SvgOptions } from '../io/export';
 import { itemBounds } from '../model/doc';
 import { unionRects } from '../model/geometry';
@@ -20,13 +21,16 @@ export type Theme = 'light' | 'dark';
 
 const esc = (s: string) => s.replace(/[<>&"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-/** The page as an SVG string (world coordinates in its viewBox). */
+/** The page as an SVG string (world coordinates in its viewBox) and the exact world box it shows. */
 export function sceneSvg(doc: CircuitDoc, page: string, theme: Theme, extra: Partial<SvgOptions> = {}): { svg: string; box: Rect } {
   const view = viewDoc(doc, page);
   const opts: SvgOptions = { theme, background: true, padding: 40, ...extra };
-  const { svg } = exportSvg(view, opts);
-  return { svg, box: exportBox(view, opts) };
+  const { svg, bounds } = exportSvg(view, opts);
+  return { svg, box: bounds };
 }
+
+/** Pixels per world unit when a box is rasterized with its longest side at most `max` px (shared by the viewer and circuit_view). */
+export const rasterScale = (box: Rect, max: number) => Math.min(4, max / Math.max(box.w, box.h, 1));
 
 function smoothPath(pts: [number, number][]): string {
   if (pts.length < 3) return `M${pts.map((p) => p.join(' ')).join(' L')}`;
@@ -74,22 +78,41 @@ function annotationBounds(list: Annotation[]): Rect | null {
   return unionRects(rects);
 }
 
-/** The circuit with the human's markup drawn on top, framed to show both. */
-export function viewSvg(doc: CircuitDoc, page: string, list: Annotation[], theme: Theme, ids?: string[]): { svg: string; box: Rect } {
+export interface ViewOpts {
+  /** Crop to these items. */
+  ids?: string[];
+  /** World coordinate rulers (agent vision). */
+  grid?: boolean;
+  /** Part ref + (x,y) tags, pin labels and ERC markers (agent vision). */
+  annotate?: boolean;
+}
+
+/** The circuit with the human's markup (and optional agent-vision overlay) drawn on top, framed to show both. */
+export function viewSvg(doc: CircuitDoc, page: string, list: Annotation[], theme: Theme, opts: ViewOpts | string[] = {}): { svg: string; box: Rect } {
+  const o: ViewOpts = Array.isArray(opts) ? { ids: opts } : opts;
+  const ids = o.ids?.length ? o.ids : undefined;
   const view = viewDoc(doc, page);
   const mine = list.filter((a) => a.page === page);
-  const overlay = annotationsSvg(mine, theme);
-  const base: SvgOptions = { theme, background: true, padding: 30, ...(ids?.length ? { ids } : {}) };
-  const box = exportBox(view, base);
-  const ab = mine.length && !ids?.length ? annotationBounds(mine) : null;
-  if (ab && (ab.x < box.x || ab.y < box.y || ab.x + ab.w > box.x + box.w || ab.y + ab.h > box.y + box.h)) {
-    const all = unionRects([box, ab])!;
-    const clip = { x: all.x, y: all.y, w: all.w, h: all.h };
-    const { svg } = exportSvg(view, { ...base, padding: 10, clip, overlay });
-    return { svg, box: exportBox(view, { ...base, padding: 10, clip }) };
+  const marks = annotationsSvg(mine, theme);
+  const base: SvgOptions = { theme, background: true, padding: 30, ...(ids ? { ids } : {}) };
+  // grow the frame to take in markup drawn outside the circuit (not for a crop: that is about the items)
+  const ab = mine.length && !ids ? annotationBounds(mine) : null;
+  const guess = ab ? exportBox(view, base) : null;
+  if (ab && guess && (ab.x < guess.x || ab.y < guess.y || ab.x + ab.w > guess.x + guess.w || ab.y + ab.h > guess.y + guess.h)) {
+    const all = unionRects([guess, ab])!;
+    base.padding = 10;
+    base.clip = { x: all.x, y: all.y, w: all.w, h: all.h };
   }
-  const { svg } = exportSvg(view, { ...base, overlay });
-  return { svg, box };
+  if (!o.grid && !o.annotate) {
+    const { svg, bounds } = exportSvg(view, { ...base, overlay: marks });
+    return { svg, box: bounds };
+  }
+  // the vision overlay needs the exact frame first
+  const box = exportSvg(view, base).bounds;
+  const visionDoc = ids ? { ...view, items: Object.fromEntries(Object.entries(view.items).filter(([id]) => ids.includes(id))) } : view;
+  const vision = buildVisionOverlay(visionDoc, box, { grid: o.grid, annotate: o.annotate, theme, ercDoc: doc });
+  const { svg, bounds } = exportSvg(view, { ...base, overlay: `${vision}${marks}` });
+  return { svg, box: bounds };
 }
 
 /** What the viewer needs to hover, select and annotate: part boxes, pins and nets, wires, ERC markers. */

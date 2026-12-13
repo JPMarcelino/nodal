@@ -11,6 +11,8 @@ const BUBBLE_MS = 7000;
 const TRAIL_MS = 950;
 const ACTION_MS = 3400;
 const SCAN_MS = 1500;
+/** The cursor stays this long after the agent is done, fading out. */
+const DONE_MS = 5000;
 
 /** Re-renders once `ms` have passed since `t` (to let a flash, trail, scan or bubble go). */
 function useExpiry(t: number | undefined, ms: number): boolean {
@@ -45,6 +47,7 @@ export function AgentPresence({ doc, z }: { doc: CircuitDoc; z: number }) {
   const trailLive = useExpiry(a.prevCursor?.t, TRAIL_MS);
   const actionLive = useExpiry(a.action?.t, ACTION_MS);
   const scanLive = useExpiry(a.scan?.t, SCAN_MS);
+  const doneLive = useExpiry(a.status === 'done' ? a.statusAt : undefined, DONE_MS);
   const guarded = guardActive(a) && a.guard === 'items';
   const owned = useMemo(() => (guarded ? docBounds(doc, [...a.owned].filter((id) => doc.items[id])) : null), [guarded, doc, a.owned]);
   const addedSet = useMemo(() => new Set(a.flash?.added ?? []), [a.flash]);
@@ -54,7 +57,11 @@ export function AgentPresence({ doc, z }: { doc: CircuitDoc; z: number }) {
   const k = 1 / z;
   const flashIds = flashLive && a.flash?.page === page ? a.flash.ids.slice(0, 400) : [];
   const flashKind = a.flash?.kind ?? 'edit';
-  const cursor = a.cursor?.page === page && a.status !== 'idle' ? a.cursor : null;
+  const done = a.status === 'done';
+  const cursor = a.cursor?.page === page && a.status !== 'idle' && (!done || doneLive) ? a.cursor : null;
+  const lockedAll = guardActive(a) && a.guard === 'all';
+  const lockText = 'circuit locked while it works';
+  const lockW = Math.ceil(measureText(lockText, 10.5).w) + 26;
   const trail = cursor && trailLive && a.prevCursor?.page === page ? a.prevCursor : null;
   const scan = scanLive && a.scan?.page === page ? a.scan.rect : null;
   const working = a.status === 'working';
@@ -128,7 +135,7 @@ export function AgentPresence({ doc, z }: { doc: CircuitDoc; z: number }) {
                 return (
                   <g key={id} className="agent-flash-wire">
                     <path className="agent-wire-glow" d={d} strokeWidth={7 * k} />
-                    <path className="agent-wire-core" d={d} strokeWidth={2.4 * k} strokeDasharray={`${8 * k} ${6 * k}`} />
+                    <path className="agent-wire-core" d={d} strokeWidth={2.4 * k} strokeDasharray={`${8 * k} ${6 * k}`} style={{ '--dash-len': `${14 * k}px` } as React.CSSProperties} />
                   </g>
                 );
               }
@@ -155,7 +162,7 @@ export function AgentPresence({ doc, z }: { doc: CircuitDoc; z: number }) {
       )}
 
       {cursor && (
-        <g className="agent-cursor" style={{ transform: `translate(${cursor.x}px, ${cursor.y}px)` }}>
+        <g className={`agent-cursor${done ? ' is-done' : ''}`} key={done ? `done-${a.statusAt}` : 'live'} style={{ transform: `translate(${cursor.x}px, ${cursor.y}px)` }}>
           <g transform={`scale(${k})`}>
             {working && <circle className="agent-cursor-halo" cx={0} cy={0} r={13} />}
             <path className="agent-cursor-pointer" d="M 0 0 L 0 15.5 L 4.2 12 L 7.4 17.5 L 9.8 16.2 L 6.6 10.8 L 11.8 10.6 Z" />
@@ -173,6 +180,15 @@ export function AgentPresence({ doc, z }: { doc: CircuitDoc; z: number }) {
                 </g>
               )}
             </g>
+            {lockedAll && (
+              <g transform={`translate(15 ${bubble ? 64 : 35})`} className="agent-lock-chip">
+                <rect width={lockW} height={18} rx={9} />
+                <path d="M 8.5 8 v -2 a 2.5 2.5 0 0 1 5 0 v 2 M 7.5 8 h 7 v 5.5 h -7 Z" strokeWidth={1.2} />
+                <text x={20} y={12.6} fontSize={10.5}>
+                  {lockText}
+                </text>
+              </g>
+            )}
             {bubble && (
               <g transform="translate(15 35)" className={`agent-bubble t-${a.bubble!.tone ?? 'info'}`}>
                 <rect width={bubbleW} height={25} rx={8} />

@@ -1,6 +1,7 @@
 import catalog from './catalog.json';
 import { sharedDoc } from '../store/store';
 import { installGuard } from './guard';
+import { answerQuestion } from './api';
 import { runCall } from './run';
 import { A, logAgent, setAgent, useAgent } from './state';
 import { isLoopbackAgentUrl } from './url';
@@ -29,6 +30,18 @@ let standingBy = false;
 let queue: Promise<void> = Promise.resolve();
 /** Calls the bridge gave up on (timed out or cancelled by MCP) before they started: skipped, not run late. */
 const cancelled = new Set<unknown>();
+/**
+ * Calls that skip the queue: status reads answer at once, and a question to the
+ * user waits on its own (the agent can still look and draw while it waits).
+ */
+const UNQUEUED = new Set(['nodal.ping', 'session.status', 'app.state', 'session.waitForUser']);
+/** Ids of session.waitForUser calls still waiting: a cancel for one of them dismisses the question. */
+const waitCalls = new Set<unknown>();
+
+/** Drops a question nobody can answer any more (the link went away). */
+function dropQuestion(why: string) {
+  if (A().question) answerQuestion(null, why);
+}
 
 function send(msg: unknown) {
   if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
@@ -78,6 +91,14 @@ function connect() {
     }
     if (msg.type === 'call' && typeof msg.method === 'string') {
       const { id, method, params } = msg;
+      if (UNQUEUED.has(method)) {
+        const waits = method === 'session.waitForUser';
+        if (waits) waitCalls.add(id);
+        void runCall(method, params ?? {})
+          .then((res) => send({ type: 'result', id, ...res }))
+          .finally(() => waits && waitCalls.delete(id));
+        return;
+      }
       queue = queue
         .then(async () => {
           if (cancelled.delete(id)) return;
@@ -89,6 +110,12 @@ function connect() {
           send({ type: 'result', id, error: { code: 'internal', message: (e as Error)?.message ?? String(e) } });
         });
     } else if (msg.type === 'cancel') {
+      // the agent gave up waiting for the user's answer: take the question down
+      if (waitCalls.has(msg.id)) {
+        waitCalls.delete(msg.id);
+        dropQuestion('The agent stopped waiting for an answer');
+        return;
+      }
       cancelled.add(msg.id);
       // ids of calls that already finished would otherwise pile up
       if (cancelled.size > 1000) cancelled.clear();
@@ -110,6 +137,7 @@ function connect() {
     const was = A().connected;
     ws = null;
     setAgent({ connected: false });
+    dropQuestion('The agent bridge disconnected');
     if (was) logAgent({ kind: 'system', text: standingBy ? 'Agent link moved to another window' : 'Agent bridge disconnected' });
     if (!standingBy) schedule();
   };
@@ -129,6 +157,7 @@ function disconnect() {
   ws = null;
   sock?.close();
   setAgent({ connected: false });
+  dropQuestion('The agent link was closed');
 }
 
 /** Turns the agent link on or off (remembered across visits). */
@@ -178,13 +207,23 @@ export function takeOverAgentLink() {
   reconnectAgentLink();
 }
 
+/** A note from the user to the agent (the panel's "Send note" box): it goes out on the bridge's event feed. */
+export function sendUserNote(text: string): boolean {
+  const t = text.trim().slice(0, 2000);
+  if (!t) return false;
+  const live = ws?.readyState === WebSocket.OPEN;
+  // logged as the user's: startAgentLink forwards it to the bridge as { type: 'event', entry: { kind: 'user', text } }
+  logAgent({ kind: 'user', text: `Note: ${t}` });
+  return live;
+}
+
 /** The user ends the agent's session from the panel: the guard lifts. */
 export function releaseAgent() {
   const a = A();
   if (a.status !== 'working') return;
   setAgent({ status: 'done', progress: null });
+  // the log entry is forwarded to the bridge's feed (startAgentLink), once
   logAgent({ kind: 'user', text: 'Marked the agent done (guard lifted)' });
-  send({ type: 'event', entry: { kind: 'user', text: 'The user marked your work done; the guard is lifted.' } });
 }
 
 let started = false;

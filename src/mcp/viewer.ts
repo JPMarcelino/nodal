@@ -5,7 +5,7 @@ import process from 'node:process';
 import { docPages } from '../model/pages';
 import type { Rect } from '../model/types';
 import type { App, ViewerLink } from './app';
-import { sceneSvg, viewerMeta, type Theme } from './render';
+import { rasterScale, sceneSvg, viewerMeta, type Theme } from './render';
 import { VERSION } from './server';
 import { WsConn, acceptUpgrade } from './ws';
 import VIEWER_HTML from './viewer.html?raw';
@@ -41,7 +41,8 @@ export class Viewer implements ViewerLink {
   private server: any = null;
   private clientsSet = new Set<Client>();
   private cache = new Map<string, { svg: string; box: Rect; meta: unknown }>();
-  private pending = new Map<string, (png: string | null) => void>();
+  /** Rasterize requests waiting for a tab, and which tab was asked. */
+  private pending = new Map<string, { client: Client; finish: (png: string | null) => void }>();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private log: (s: string) => void;
   private unsub: (() => void)[] = [];
@@ -62,7 +63,7 @@ export class Viewer implements ViewerLink {
     const tryListen = (port: number) =>
       new Promise<any>((resolve, reject) => {
         const srv = createServer((req: any, res: any) => this.http(req, res));
-        srv.on('upgrade', (req: any, socket: any) => this.upgrade(req, socket));
+        srv.on('upgrade', (req: any, socket: any, head: any) => this.upgrade(req, socket, head));
         srv.once('error', reject);
         srv.listen(port, '127.0.0.1', () => resolve(srv));
       });
@@ -87,6 +88,10 @@ export class Viewer implements ViewerLink {
 
   stop() {
     for (const u of this.unsub) u();
+    this.unsub = [];
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+    for (const { finish } of [...this.pending.values()]) finish(null);
     for (const c of this.clientsSet) c.ws.close();
     this.clientsSet.clear();
     this.server?.close();
@@ -122,7 +127,7 @@ export class Viewer implements ViewerLink {
       res.writeHead(200, { ...headers, 'content-type': 'application/json' });
       return res.end(JSON.stringify({ ok: true, app: 'nodal-mcp', version: VERSION, tabs: this.clientsSet.size }));
     }
-    if (url.pathname !== '/' && url.pathname !== '/index.html') {
+    if (url.pathname !== '/' && url.pathname !== '/index.html' && url.pathname !== '/download') {
       res.writeHead(404, headers);
       return res.end('Not found');
     }
@@ -130,6 +135,7 @@ export class Viewer implements ViewerLink {
       res.writeHead(403, { ...headers, 'content-type': 'text/plain; charset=utf-8' });
       return res.end('Nodal viewer: open the full URL the agent gave you (it carries a key).');
     }
+    if (url.pathname === '/download') return this.download(url, res, headers);
     res.writeHead(200, {
       ...headers,
       'content-type': 'text/html; charset=utf-8',
@@ -138,7 +144,31 @@ export class Viewer implements ViewerLink {
     res.end(VIEWER_HTML);
   }
 
-  private upgrade(req: any, socket: any) {
+  /** One-click downloads for the human: the .nodal file, or the page as SVG. */
+  private download(url: URL, res: any, headers: Record<string, string>) {
+    const e = this.app.engine;
+    const format = url.searchParams.get('format') === 'svg' ? 'svg' : 'nodal';
+    const pages = docPages(e.doc);
+    const want = url.searchParams.get('page');
+    const page = want && pages.some((p) => p.id === want) ? want : e.page;
+    const base = (e.doc.name || 'circuit').replace(/[^\w.-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 80) || 'circuit';
+    try {
+      const body = format === 'svg' ? sceneSvg(e.doc, page, url.searchParams.get('theme') === 'dark' ? 'dark' : 'light').svg : e.toText();
+      res.writeHead(200, {
+        ...headers,
+        'content-type': format === 'svg' ? 'image/svg+xml; charset=utf-8' : 'application/json; charset=utf-8',
+        'content-disposition': `attachment; filename="${base}.${format}"`,
+        // an SVG opened from here must not run anything
+        'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data:",
+      });
+      res.end(body);
+    } catch (err) {
+      res.writeHead(500, { ...headers, 'content-type': 'text/plain; charset=utf-8' });
+      res.end(`Export failed: ${(err as Error).message}`);
+    }
+  }
+
+  private upgrade(req: any, socket: any, head?: any) {
     const url = new URL(req.url ?? '/', 'http://x');
     const origin = req.headers.origin as string | undefined;
     const originOk = !origin || origin === `http://127.0.0.1:${this.port}` || origin === `http://localhost:${this.port}`;
@@ -146,11 +176,15 @@ export class Viewer implements ViewerLink {
       socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
       return;
     }
-    const ws = acceptUpgrade(req, socket);
+    const ws = acceptUpgrade(req, socket, head);
     if (!ws) return;
     const c: Client = { ws, theme: url.searchParams.get('theme') === 'dark' ? 'dark' : 'light', page: null, sentRev: -1 };
     this.clientsSet.add(c);
-    ws.onclose = () => this.clientsSet.delete(c);
+    ws.onclose = () => {
+      this.clientsSet.delete(c);
+      // a picture this tab was drawing will never come: let circuit_view fall back to SVG now
+      for (const p of [...this.pending.values()]) if (p.client === c) p.finish(null);
+    };
     ws.onmessage = (text) => this.onMessage(c, text);
     this.sendScene(c);
     ws.send(JSON.stringify({ t: 'annotations', list: this.app.human.annotations }));
@@ -193,7 +227,9 @@ export class Viewer implements ViewerLink {
   private sendScene(c: Client) {
     const e = this.app.engine;
     const pages = docPages(e.doc);
-    const page = c.page && pages.some((p) => p.id === c.page) ? c.page : e.page;
+    // a page that went away (new / open / load / deleted) sends the tab back to the agent's page
+    if (c.page && !pages.some((p) => p.id === c.page)) c.page = null;
+    const page = c.page ?? e.page;
     const s = this.scene(page, c.theme);
     c.sentRev = e.rev;
     c.ws.send(
@@ -224,6 +260,7 @@ export class Viewer implements ViewerLink {
       return;
     }
     const h = this.app.human;
+    if (c.page && !docPages(this.app.engine.doc).some((p) => p.id === c.page)) c.page = null;
     const page = c.page ?? this.app.engine.page;
     switch (m?.t) {
       case 'theme':
@@ -239,6 +276,13 @@ export class Viewer implements ViewerLink {
         break;
       case 'ann.edit':
         h.editNote(m.id, m.text);
+        break;
+      case 'ann.move':
+        h.moveNote(m.id, m.at, m.target === undefined ? undefined : m.target);
+        break;
+      case 'ann.restore':
+        // the human's own undo / redo of markup: bring a removed mark back as it was
+        if (Array.isArray(m.list)) for (const a of m.list.slice(0, 200)) h.add(a, typeof a?.page === 'string' && docPages(this.app.engine.doc).some((p) => p.id === a.page) ? a.page : page);
         break;
       case 'ann.remove':
         h.remove(m.ids);
@@ -256,8 +300,8 @@ export class Viewer implements ViewerLink {
         h.submit('approve', m.text, m.refs);
         break;
       case 'raster.result': {
-        const done = this.pending.get(String(m.id));
-        if (done) done(typeof m.png === 'string' && m.png.startsWith('data:image/png;base64,') ? m.png.slice('data:image/png;base64,'.length) : null);
+        const p = this.pending.get(String(m.id));
+        if (p && p.client === c) p.finish(typeof m.png === 'string' && m.png.startsWith('data:image/png;base64,') ? m.png.slice('data:image/png;base64,'.length) : null);
         break;
       }
     }
@@ -269,15 +313,15 @@ export class Viewer implements ViewerLink {
     const c = tabs[tabs.length - 1];
     if (!c) return Promise.resolve(null);
     const id = randomBytes(6).toString('hex');
-    const scale = Math.min(4, maxSize / Math.max(box.w, box.h, 1));
+    const scale = rasterScale(box, maxSize);
     return new Promise((resolve) => {
       const timer = setTimeout(() => finish(null), 10000);
       const finish = (png: string | null) => {
         clearTimeout(timer);
-        this.pending.delete(id);
+        if (!this.pending.delete(id)) return;
         resolve(png);
       };
-      this.pending.set(id, finish);
+      this.pending.set(id, { client: c, finish });
       c.ws.send(JSON.stringify({ t: 'raster', id, svg, w: Math.max(1, Math.round(box.w * scale)), h: Math.max(1, Math.round(box.h * scale)) }));
     });
   }

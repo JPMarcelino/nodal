@@ -48,7 +48,7 @@ function parse(argv: string[]): Args {
     const v = argv[i];
     if (v === '--file' || v === '-f') a.file = argv[++i];
     else if (v.startsWith('--file=')) a.file = v.slice(7);
-    else if (v === '--port') a.port = Number(argv[++i]);
+    else if (v === '--port' || v === '-p') a.port = Number(argv[++i]);
     else if (v.startsWith('--port=')) a.port = Number(v.slice(7));
     else if (v === '--open') a.open = true;
     else if (v === '--no-viewer') a.viewer = false;
@@ -58,7 +58,7 @@ function parse(argv: string[]): Args {
     else if (i === 0 && (v === 'viewer' || v === 'call' || v === 'tools' || v === 'mcp')) a.mode = v;
     else a.rest.push(v);
   }
-  if (a.port !== undefined && !(Number.isInteger(a.port) && a.port >= 0 && a.port < 65536)) throw new Error('--port must be 0-65535');
+  if (a.port !== undefined && !(Number.isInteger(a.port) && a.port >= 0 && a.port < 65536)) throw new Error('--port must be a whole number 0-65535');
   return a;
 }
 
@@ -130,8 +130,11 @@ export async function main(argv: string[]): Promise<void> {
     }
     default: {
       const app = makeApp(a);
-      serveStdio(app, process.stdin, process.stdout, log);
-      process.stdin.on('end', () => process.exit(0));
+      const server = serveStdio(app, process.stdin, process.stdout, log);
+      // piped input (echo '…' | nodal-mcp): answer everything that was asked before leaving
+      process.stdin.on('end', () => {
+        void server.idle().then(() => process.stdout.write('', () => process.exit(0)));
+      });
       log(`nodal-mcp ${VERSION}: MCP on stdio${app.file ? `, file ${app.file}` : ''}`);
       if (a.viewer) {
         try {

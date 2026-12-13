@@ -1,7 +1,7 @@
 import { current, type Draft } from 'immer';
 import catalog from './catalog.json';
 import { circuitToText } from '../io/fileActions';
-import { clipAreaDoc, exportBox, exportDxf, exportPng, exportSvg, selectionDoc, type SvgOptions } from '../io/export';
+import { clipAreaDoc, exportDxf, exportPng, exportSvg, selectionDoc, type SvgOptions } from '../io/export';
 import { isDesktop, sanitizeName, saveFile } from '../io/files';
 import { svgToPrims } from '../io/svgImport';
 import { buildLibraryFile, importLibraryText } from '../io/sharing';
@@ -12,7 +12,8 @@ import { calloutAnchor, makeAnchor, nextStep } from '../model/callout';
 import { createDoc, docBounds, itemBounds, makeComponent, makeShape, migrateItems, normalizeDoc, safeColour, uid } from '../model/doc';
 import { runErc, splitIgnored } from '../model/erc';
 import { selectionToDrawing, replaceWithInstance } from '../model/fromSelection';
-import { eq, measureText, projectOnSegment } from '../model/geometry';
+import { eq, projectOnSegment } from '../model/geometry';
+import { measureTextShape } from '../model/shapeText';
 import { packInk } from '../model/ink';
 import { prepareMath } from '../model/latex';
 import { computeNets, netPages, toBomCsv, toKicadNetlist, toSpiceNetlist, type Net } from '../model/netlist';
@@ -62,7 +63,7 @@ import { glideView, revealItems } from '../store/actions';
 import { closeSymbolEditor, openSymbolEditor } from '../store/symbolSession';
 import { useCollab } from '../collab/session';
 import { A, AGENT_COLOR, logAgent, setAgent } from './state';
-import { AgentError, agentFuture, agentPast, asAgent, clearSteps, commitDiff, conflicts, type Tx } from './tx';
+import { AgentError, agentFuture, agentPast, asAgent, assertWritable, clearSteps, commitDiff, conflicts, type Tx } from './tx';
 import { buildVisionOverlay, inspectLayout } from './vision';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -96,15 +97,62 @@ const pt = (v: any, what: string): Point => ({ x: num(v?.x, `${what}.x`), y: num
 const list = (v: unknown, what: string): string[] => (Array.isArray(v) ? v.map(String) : typeof v === 'string' ? [v] : fail('bad_params', `${what} must be a list of ids`));
 const r1 = (v: number) => Math.round(v * 100) / 100;
 
-/** An item id, or a part's reference (R1) — preferring parts on `page`. */
-function resolveId(doc: CircuitDoc, key: string, page?: string): string {
-  if (doc.items[key]) return key;
-  const refs = Object.values(doc.items).filter((i): i is ComponentItem => i.type === 'component' && i.ref === key);
-  if (refs.length) return (refs.find((c) => !page || itemPage(doc, c) === page) ?? refs[0]).id;
-  return fail('not_found', `No item or part "${key}"`);
+/** Levenshtein distance (small strings: refs, symbol ids). */
+export function editDistance(a: string, b: string): number {
+  if (a === b) return 0;
+  if (!a.length || !b.length) return a.length + b.length;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[b.length];
 }
 
-const resolveIds = (doc: CircuitDoc, keys: unknown, what = 'ids') => list(keys, what).map((k) => resolveId(doc, k));
+/** Up to `n` names closest to `key` (substring hits first, then by edit distance). */
+export function nearest(key: string, names: string[], n = 3): string[] {
+  const k = key.toLowerCase();
+  const scored = [...new Set(names)].map((x) => {
+    const l = x.toLowerCase();
+    return { x, d: l.includes(k) || k.includes(l) ? 0.5 : editDistance(k, l) };
+  });
+  const limit = Math.max(2, Math.ceil(k.length / 2));
+  return scored
+    .filter((s) => s.d <= limit)
+    .sort((a, b) => a.d - b.d || a.x.localeCompare(b.x))
+    .slice(0, n)
+    .map((s) => s.x);
+}
+
+/** An item id, or a part's reference (R1, any case) — preferring parts on `page`. */
+function resolveId(doc: CircuitDoc, key: string, page?: string): string {
+  if (doc.items[key]) return key;
+  const parts = Object.values(doc.items).filter((i): i is ComponentItem => i.type === 'component');
+  let refs = parts.filter((c) => c.ref === key);
+  if (!refs.length) refs = parts.filter((c) => c.ref.toLowerCase() === key.toLowerCase());
+  if (refs.length) return (refs.find((c) => !page || itemPage(doc, c) === page) ?? refs[0]).id;
+  const near = nearest(key, parts.map((c) => c.ref));
+  const all = parts.map((c) => c.ref).sort();
+  return fail('not_found', `No item or part "${key}"${near.length ? ` — did you mean ${near.join(', ')}?` : ''}${all.length ? ` (parts: ${all.slice(0, 30).join(', ')}${all.length > 30 ? ', …' : ''})` : ' (the circuit has no parts yet)'}`);
+}
+
+const resolveIds = (doc: CircuitDoc, keys: unknown, what = 'ids') => [...new Set(list(keys, what).map((k) => resolveId(doc, k)))];
+
+/** Like resolveIds, but an empty list is an error (the call needs something to work on). */
+function someIds(doc: CircuitDoc, keys: unknown, what = 'ids'): string[] {
+  const ids = resolveIds(doc, keys, what);
+  if (!ids.length) fail('bad_params', `${what} must not be empty`);
+  return ids;
+}
+
+/** "R1.2" / "U1.VCC" shorthand for a pin, as {ref, port}; anything else as it is. */
+function pinShorthand(v: unknown): any {
+  if (typeof v !== 'string') return v;
+  const m = /^(.+)\.([^.]+)$/.exec(v.trim());
+  if (!m) return fail('bad_params', `"${v}" is not a pin: use "REF.PIN" (e.g. "R1.2") or {ref, port}`);
+  return { ref: m[1], port: m[2] };
+}
 
 /** Ids grouped by the page they are on. */
 function byPage(doc: CircuitDoc, ids: string[]): Map<string, string[]> {
@@ -200,7 +248,10 @@ function objectOf(v: unknown, what: string): any {
 /** Copies a symbol from the user's library into the document (files stay self-contained), with its base type. */
 function bringSymbol(d: Draft<CircuitDoc>, id: string) {
   const lib = S().userLibrary;
-  if (getSymbol(d as CircuitDoc, id) === MISSING_SYMBOL) fail('not_found', `No symbol "${id}" (symbols.list shows the library)`);
+  if (getSymbol(d as CircuitDoc, id) === MISSING_SYMBOL) {
+    const near = nearest(id, librarySymbols(d as CircuitDoc).map((s) => s.id));
+    fail('not_found', `No symbol "${id}"${near.length ? ` — did you mean ${near.join(', ')}?` : ''} (symbols.list searches the library)`);
+  }
   if (lib[id] && !d.symbols[id]) d.symbols[id] = lib[id];
   const base = lib[id]?.variantOf;
   if (base && lib[base] && !d.symbols[base]) d.symbols[base] = lib[base];
@@ -215,12 +266,40 @@ const rotOf = (v: unknown): ComponentItem['rot'] => {
 
 const COMPONENT_STYLE = ['color', 'fill', 'fillOpacity', 'lineWidth', 'dash', 'labelColor', 'scale', 'labelDx', 'labelDy', 'valueDx', 'valueDy', 'labelSpot', 'refStyle', 'valueStyle', 'closed', 'hidden', 'locked'] as const;
 
+/**
+ * Where a part goes to sit beside another item: `{of, side?: right|left|above|below, gap?}`
+ * — its body clear of the other's outline by `gap` (default 2 grid steps), centred on it, on the grid.
+ */
+function besideSpot(d: Draft<CircuitDoc>, symbol: string, rot: ComponentItem['rot'], flipX: boolean, b: any): Point {
+  const view = current(d) as CircuitDoc;
+  if (!b || typeof b !== 'object') fail('bad_params', 'beside must be {of, side?, gap?}');
+  const of = resolveId(view, String(need(b.of ?? b.id, 'beside.of')));
+  const tb = itemBounds(view, view.items[of]) ?? fail('bad_params', `beside: ${b.of} has no outline`);
+  const probe = makeComponent(view, symbol, 0, 0, rot, flipX);
+  const pb = itemBounds({ ...view, items: { ...view.items, [probe.id]: probe } }, probe) ?? { x: -20, y: -20, w: 40, h: 40 };
+  const g = view.settings.grid || 10;
+  const gap = b.gap !== undefined ? num(b.gap, 'beside.gap') : g * 2;
+  const side = String(b.side ?? 'right');
+  const cx = tb.x + tb.w / 2 - (pb.x + pb.w / 2);
+  const cy = tb.y + tb.h / 2 - (pb.y + pb.h / 2);
+  let x = cx;
+  let y = cy;
+  if (side === 'right') x = tb.x + tb.w + gap - pb.x;
+  else if (side === 'left') x = tb.x - gap - (pb.x + pb.w);
+  else if (side === 'below' || side === 'bottom') y = tb.y + tb.h + gap - pb.y;
+  else if (side === 'above' || side === 'top') y = tb.y - gap - (pb.y + pb.h);
+  else fail('bad_params', 'beside.side must be right, left, above or below');
+  const snap = (v: number, away: number) => (away > 0 ? Math.ceil(v / g) : away < 0 ? Math.floor(v / g) : Math.round(v / g)) * g;
+  return { x: snap(x, side === 'right' ? 1 : side === 'left' ? -1 : 0), y: snap(y, side === 'below' || side === 'bottom' ? 1 : side === 'above' || side === 'top' ? -1 : 0) };
+}
+
 /** Adds a part to a draft page from place parameters. */
 function placeOne(d: Draft<CircuitDoc>, p: P): ComponentItem {
   const symbol = String(need(p.symbol, 'symbol'));
   bringSymbol(d, symbol);
-  const at = p.at ? pt(p.at, 'at') : { x: num(p.x ?? 0, 'x'), y: num(p.y ?? 0, 'y') };
-  const c = makeComponent(d as CircuitDoc, symbol, at.x, at.y, rotOf(p.rot), !!p.flipX);
+  const rot = rotOf(p.rot);
+  const at = p.beside ? besideSpot(d, symbol, rot, !!p.flipX, p.beside) : p.at ? pt(p.at, 'at') : { x: num(p.x ?? 0, 'x'), y: num(p.y ?? 0, 'y') };
+  const c = makeComponent(d as CircuitDoc, symbol, at.x, at.y, rot, !!p.flipX);
   if (p.ref !== undefined) c.ref = String(p.ref);
   if (p.value !== undefined) c.value = String(p.value);
   if (p.props && typeof p.props === 'object') c.props = { ...c.props, ...Object.fromEntries(Object.entries(p.props).map(([k, v]) => [k, String(v)])) };
@@ -237,7 +316,8 @@ function placeOne(d: Draft<CircuitDoc>, p: P): ComponentItem {
 
 /** A wire target from agent terms: pin, junction, point on a wire, or a loose point (which snaps to whatever is there). */
 function wireTarget(doc: CircuitDoc, t: any, what: string, page: string): WireTarget {
-  if (!t || typeof t !== 'object') fail('bad_params', `${what} must be an object`);
+  if (typeof t === 'string') t = pinShorthand(t);
+  if (!t || typeof t !== 'object') fail('bad_params', `${what} must be a pin ("R1.2" or {ref, port}), {junction}, {wire, x, y} or {x, y}`);
   if (t.ref !== undefined || t.comp !== undefined) {
     const id = resolveId(doc, String(t.comp ?? t.ref), page);
     const c = doc.items[id];
@@ -297,7 +377,8 @@ function targetAt(doc: CircuitDoc, p: Point): WireTarget {
 function wirePage(ctx: Ctx, page: unknown, ...targets: any[]): string {
   if (page) return ctx.tx.resolvePage(String(page));
   const doc = ctx.tx.doc;
-  for (const t of targets) {
+  for (const raw of targets) {
+    const t = typeof raw === 'string' && raw.includes('.') ? pinShorthand(raw) : raw;
     const key = t?.comp ?? t?.ref ?? t?.junction ?? t?.wire;
     if (key === undefined) continue;
     try {
@@ -400,8 +481,11 @@ function addShape(d: Draft<CircuitDoc>, p: P): ShapeItem {
     s = makeShape(doc, kind, x, y, num(p.w ?? def.w, 'w'), num(p.h ?? def.h, 'h'));
   }
   if (p.text !== undefined) s.text = String(p.text);
+  // style first, so the text is measured in the size, weight and font it is drawn in
+  for (const k of ['fontSize', 'bold', 'italic', 'font'] as const) if (p[k] !== undefined) (s as any)[k] = p[k];
+  if (p.props && typeof p.props === 'object') for (const [k, v] of Object.entries(p.props)) if (!SHAPE_LOCKED_KEYS.has(k)) (s as any)[k] = v;
   if (kind === 'text' && (p.w === undefined || p.h === undefined)) {
-    const m = measureText(s.text ?? '', s.fontSize ?? 16);
+    const m = measureTextShape(s);
     if (p.w === undefined) s.w = Math.ceil(m.w);
     if (p.h === undefined) s.h = Math.ceil(m.h);
   }
@@ -419,7 +503,6 @@ function addShape(d: Draft<CircuitDoc>, p: P): ShapeItem {
     if (!/^data:image\/(png|jpeg|gif|webp|svg\+xml);base64,/.test(src)) fail('bad_params', 'src must be a data:image/…;base64 URL');
     s.src = src;
   }
-  if (p.props && typeof p.props === 'object') for (const [k, v] of Object.entries(p.props)) if (!SHAPE_LOCKED_KEYS.has(k)) (s as any)[k] = v;
   d.items[s.id] = s;
   return s;
 }
@@ -519,20 +602,48 @@ function blobToBase64(b: Blob): Promise<string> {
 }
 
 /** The document to draw for an export / screenshot: a page, items of it, or an area of it. */
-function drawingDoc(ctx: Ctx, p: P): CircuitDoc {
-  const doc = ctx.tx.doc;
-  if (p.ids) {
-    const ids = resolveIds(doc, p.ids);
-    const page = p.page ? ctx.tx.resolvePage(p.page) : itemPage(doc, doc.items[ids[0]]);
-    return selectionDoc(viewDoc(doc, page), ids);
-  }
-  const view = viewDoc(doc, ctx.tx.resolvePage(p.page));
-  if (p.rect) return clipAreaDoc(view, { x: num(p.rect.x, 'rect.x'), y: num(p.rect.y, 'rect.y'), w: num(p.rect.w, 'rect.w'), h: num(p.rect.h, 'rect.h') });
-  return view;
+interface Drawing {
+  /** The page drawn (a crop keeps the whole page, so wires cut at the edge and cross-page tags stay right). */
+  doc: CircuitDoc;
+  page: string;
+  ids?: string[];
+  clip?: Rect;
 }
 
-function svgOpts(p: P): SvgOptions {
-  return { theme: p.theme === 'dark' ? 'dark' : p.theme === 'light' ? 'light' : S().prefs.theme, background: p.background ?? true, padding: 20 };
+/** What an export / screenshot draws: a page, items of it, or an area of it. */
+function drawing(ctx: Ctx, p: P): Drawing {
+  const doc = ctx.tx.doc;
+  // a crop is a picture of part of the sheet: the drawing frame and title block stay out of it
+  const plain = (d: CircuitDoc) => (d.settings.titleBlock ? { ...d, settings: { ...d.settings, titleBlock: false } } : d);
+  if (p.ids !== undefined) {
+    const ids = someIds(doc, p.ids);
+    const page = p.page ? ctx.tx.resolvePage(p.page) : itemPage(doc, doc.items[ids[0]]);
+    const view = viewDoc(plain(doc), page);
+    const on = ids.filter((id) => view.items[id]);
+    if (!on.length) fail('bad_params', `None of those items is on page "${page}"`);
+    return { doc: view, page, ids: on };
+  }
+  const page = ctx.tx.resolvePage(p.page);
+  if (p.rect) return { doc: viewDoc(plain(doc), page), page, clip: { x: num(p.rect.x, 'rect.x'), y: num(p.rect.y, 'rect.y'), w: num(p.rect.w, 'rect.w'), h: num(p.rect.h, 'rect.h') } };
+  return { doc: viewDoc(doc, page), page };
+}
+
+/** The document an export / screenshot draws (for the formats drawn without SvgOptions). */
+function drawingDoc(ctx: Ctx, p: P): CircuitDoc {
+  const d = drawing(ctx, p);
+  if (d.ids) return selectionDoc(d.doc, d.ids);
+  if (d.clip) return clipAreaDoc(d.doc, d.clip);
+  return d.doc;
+}
+
+function svgOpts(p: P, d?: Drawing): SvgOptions {
+  return {
+    theme: p.theme === 'dark' ? 'dark' : p.theme === 'light' ? 'light' : S().prefs.theme,
+    background: p.background ?? true,
+    padding: 20,
+    ...(d?.ids ? { ids: d.ids } : {}),
+    ...(d?.clip ? { clip: d.clip } : {}),
+  };
 }
 
 /** Saves the open circuit as a version before the agent replaces it. */
@@ -557,11 +668,12 @@ let questionId = 0;
 const waiting = new Map<number, (answer: string | null) => void>();
 
 /** The user's reply to the agent's question (from the panel). */
-export function answerQuestion(text: string | null) {
+export function answerQuestion(text: string | null, why?: string) {
   const q = A().question;
   if (!q) return;
   setAgent({ question: null });
-  logAgent({ kind: 'user', text: text === null ? 'Dismissed the question' : `Replied: ${text}` });
+  if (why) logAgent({ kind: 'system', text: `${why}: question withdrawn` });
+  else logAgent({ kind: 'user', text: text === null ? 'Dismissed the question' : `Replied: ${text}` });
   waiting.get(q.id)?.(text);
   waiting.delete(q.id);
 }
@@ -641,8 +753,8 @@ export const METHODS: Record<string, Handler> = {
     const doc = ctx.tx.doc;
     const prev = A().cursor;
     const now = Date.now();
-    if (p.ids) {
-      const ids = resolveIds(doc, p.ids);
+    if (p.ids !== undefined) {
+      const ids = someIds(doc, p.ids);
       const page = itemPage(doc, doc.items[ids[0]]);
       const b = docBounds(viewDoc(doc, page), ids);
       if (!b) fail('bad_params', 'nothing to point at');
@@ -809,7 +921,9 @@ export const METHODS: Record<string, Handler> = {
       customSymbols: Object.keys(doc.symbols),
     };
   },
-  'doc.new': async (p) => {
+  'doc.new': async (p, ctx) => {
+    if (ctx?.inBatch) fail('bad_params', 'doc.new can’t run inside a batch (it replaces the whole circuit)');
+    assertWritable();
     await keepVersion('Before the agent started a new circuit');
     const doc = createDoc(p.name ? String(p.name) : undefined);
     asAgent(() => replaceDoc(doc));
@@ -817,7 +931,9 @@ export const METHODS: Record<string, Handler> = {
     setAgent({ owned: new Set(), page: undefined });
     return { id: doc.id, name: doc.name };
   },
-  'doc.load': async (p) => {
+  'doc.load': async (p, ctx) => {
+    if (ctx?.inBatch) fail('bad_params', 'doc.load can’t run inside a batch (it replaces the whole circuit)');
+    assertWritable();
     const raw = objectOf(p.doc, 'doc');
     let doc: CircuitDoc;
     try {
@@ -902,20 +1018,20 @@ export const METHODS: Record<string, Handler> = {
     switch (fmt) {
       case 'svg':
       case 'png': {
-        const d = drawingDoc(ctx, p);
-        await prepareMath(d);
-        if (fmt === 'svg') return { format: fmt, mime: 'image/svg+xml', text: exportSvg(d, svgOpts(p)).svg };
-        const blob = await exportPng(d, { ...svgOpts(p), scale: Math.min(6, Math.max(0.25, Number(p.scale) || 2)) });
+        const dr = drawing(ctx, p);
+        await prepareMath(dr.doc);
+        if (fmt === 'svg') return { format: fmt, mime: 'image/svg+xml', text: exportSvg(dr.doc, svgOpts(p, dr)).svg };
+        const blob = await exportPng(dr.doc, { ...svgOpts(p, dr), scale: Math.min(6, Math.max(0.25, Number(p.scale) || 2)) });
         return { format: fmt, mime: 'image/png', base64: await blobToBase64(blob) };
       }
       case 'dxf':
         return { format: fmt, mime: 'application/dxf', text: exportDxf(drawingDoc(ctx, p)) };
       case 'spice':
-        return { format: fmt, mime: 'text/plain', text: toSpiceNetlist(p.ids ? selectionDoc(doc, resolveIds(doc, p.ids)) : doc) };
+        return { format: fmt, mime: 'text/plain', text: toSpiceNetlist(p.ids !== undefined ? selectionDoc(doc, someIds(doc, p.ids)) : doc) };
       case 'kicad':
-        return { format: fmt, mime: 'text/plain', text: toKicadNetlist(p.ids ? selectionDoc(doc, resolveIds(doc, p.ids)) : doc) };
+        return { format: fmt, mime: 'text/plain', text: toKicadNetlist(p.ids !== undefined ? selectionDoc(doc, someIds(doc, p.ids)) : doc) };
       case 'bom':
-        return { format: fmt, mime: 'text/csv', text: toBomCsv(p.ids ? selectionDoc(doc, resolveIds(doc, p.ids)) : doc) };
+        return { format: fmt, mime: 'text/csv', text: toBomCsv(p.ids !== undefined ? selectionDoc(doc, someIds(doc, p.ids)) : doc) };
       case 'json':
         return { format: fmt, mime: 'application/json', text: circuitToText(doc) };
       default:
@@ -928,7 +1044,7 @@ export const METHODS: Record<string, Handler> = {
   },
   'doc.screenshot': async (p, ctx) => {
     let targetParams = p;
-    let scanPage = ctx.tx.resolvePage(p.page);
+    let scanPage = '';
     if (p.viewport) {
       const s = S();
       const zoom = s.view.zoom || 1;
@@ -944,16 +1060,20 @@ export const METHODS: Record<string, Handler> = {
         },
       };
     }
-    const d = drawingDoc(ctx, targetParams);
-    const opts = svgOpts(targetParams);
-    await prepareMath(d);
-    const box = exportBox(d, opts);
-    const overlay = p.grid || p.annotate ? buildVisionOverlay(d, box, { grid: !!p.grid, annotate: !!p.annotate, theme: opts.theme }) : undefined;
+    const dr = drawing(ctx, targetParams);
+    scanPage = dr.page;
+    const opts = svgOpts(targetParams, dr);
+    await prepareMath(dr.doc);
+    // the box the picture really covers (a selection's own bounds, a clip's rectangle, or the sheet)
+    const box = exportSvg(dr.doc, opts).bounds;
+    const shown = dr.ids ? selectionDoc(dr.doc, dr.ids) : dr.clip ? clipAreaDoc(dr.doc, dr.clip) : dr.doc;
+    // rule-check marks come from the whole circuit: a crop must not invent unconnected pins at its edge
+    const overlay = p.grid || p.annotate ? buildVisionOverlay(shown, box, { grid: !!p.grid, annotate: !!p.annotate, theme: opts.theme, ercDoc: ctx.tx.doc }) : undefined;
     const max = Math.min(4096, Math.max(200, Number(p.maxSize) || 1600));
     const scale = Math.min(3, max / Math.max(box.w, box.h, 1));
     // Show a brief viewfinder scan pulse on the canvas so the user sees what the agent just looked at
     setAgent({ scan: { rect: box, page: scanPage, t: Date.now() } });
-    const blob = await exportPng(d, { ...opts, overlay, scale });
+    const blob = await exportPng(dr.doc, { ...opts, overlay, scale });
     return { mime: 'image/png', base64: await blobToBase64(blob), bounds: { x: r1(box.x), y: r1(box.y), w: r1(box.w), h: r1(box.h) }, scale: r1(scale), page: scanPage };
   },
   'doc.stats': (_p, ctx) => {
@@ -1067,7 +1187,7 @@ export const METHODS: Record<string, Handler> = {
     return { ids };
   },
   'items.moveTo': (p, ctx) => {
-    const ids = resolveIds(ctx.tx.doc, p.ids ?? p.id);
+    const ids = someIds(ctx.tx.doc, p.ids ?? p.id);
     const first = ctx.tx.doc.items[ids[0]];
     const at = first.type === 'wire' ? wirePolyline(ctx.tx.doc, first)[0] : first.type === 'component' || first.type === 'junction' ? first : { x: first.x, y: first.y };
     return METHODS['items.move']({ ids, dx: num(p.x, 'x') - at.x, dy: num(p.y, 'y') - at.y }, ctx);
@@ -1129,7 +1249,7 @@ export const METHODS: Record<string, Handler> = {
   },
   'items.duplicate': (p, ctx) => {
     const doc = ctx.tx.doc;
-    const ids = resolveIds(doc, p.ids);
+    const ids = someIds(doc, p.ids);
     const from = itemPage(doc, doc.items[ids[0]]);
     const frag = extractFragment(viewDoc(doc, from), new Set(ids.filter((id) => itemPage(doc, doc.items[id]) === from)));
     const g = doc.settings.grid * 2;
@@ -1261,12 +1381,40 @@ export const METHODS: Record<string, Handler> = {
   'wires.connect': (p, ctx) => {
     const id = connectOne(ctx, p);
     if (!id) fail('degenerate', 'Nothing to draw: both ends are at the same spot');
-    const w = ctx.tx.doc.items[id!] as WireItem;
+    const w = ctx.tx.doc.items[id!] as WireItem | undefined;
+    // tidying can fold the new wire into one already there (same run, same net)
+    if (!w) return { id, merged: true };
     return { id, points: wirePolyline(ctx.tx.doc, w), a: w.a, b: w.b };
   },
   'wires.connectMany': (p, ctx) => {
     if (!Array.isArray(p.wires) || !p.wires.length) fail('bad_params', 'wires must be a non-empty list');
     return { ids: (p.wires as P[]).map((w) => connectOne(ctx, w, p.page)) };
+  },
+  'wires.net': (p, ctx) => {
+    // joins every pin / point of one net with the shortest set of wires (a minimum spanning tree, by Manhattan length)
+    const raw = Array.isArray(p.pins) ? p.pins : Array.isArray(p.targets) ? p.targets : fail('bad_params', 'pins must be a list like ["R1.2", "C1.1", "U1.VCC"]');
+    if (raw.length < 2) fail('bad_params', 'a net needs at least 2 pins');
+    const targets = (raw as unknown[]).map((t) => (typeof t === 'string' ? pinShorthand(t) : t));
+    const page = wirePage(ctx, p.page, ...targets);
+    const view = viewDoc(ctx.tx.doc, page);
+    const at = targets.map((t, i) => wireTarget(view, t, `pins[${i}]`, page).pt);
+    const inTree = [0];
+    const rest = new Set(at.map((_, i) => i).slice(1));
+    const edges: [number, number][] = [];
+    while (rest.size) {
+      let best: [number, number, number] | null = null;
+      for (const a of inTree)
+        for (const b of rest) {
+          const d = Math.abs(at[a].x - at[b].x) + Math.abs(at[a].y - at[b].y);
+          if (!best || d < best[2]) best = [a, b, d];
+        }
+      edges.push([best![0], best![1]]);
+      inTree.push(best![1]);
+      rest.delete(best![1]);
+    }
+    const ids: (string | null)[] = [];
+    edges.forEach(([a, b], k) => ids.push(connectOne(ctx, { from: targets[a], to: targets[b], style: p.style, ...(p.label && k === 0 ? { label: p.label } : {}) }, page)));
+    return { ids: ids.filter((id) => id && ctx.tx.doc.items[id]), edges: edges.map(([a, b]) => [raw[a], raw[b]]) };
   },
   'wires.path': (p, ctx) => {
     if (!Array.isArray(p.points) || p.points.length < 2) fail('bad_params', 'points needs at least 2 points');
@@ -1296,7 +1444,7 @@ export const METHODS: Record<string, Handler> = {
   'wires.junction': (p, ctx) => {
     const at = pt(p, 'point');
     const doc = ctx.tx.doc;
-    const page = p.wires ? itemPage(doc, doc.items[resolveId(doc, list(p.wires, 'wires')[0])]) : ctx.tx.resolvePage(p.page);
+    const page = p.wires !== undefined ? itemPage(doc, doc.items[someIds(doc, p.wires, 'wires')[0]]) : ctx.tx.resolvePage(p.page);
     let jid: string | null = null;
     ctx.tx.edit(page, (d) => {
       const view = current(d) as CircuitDoc;
@@ -1327,10 +1475,11 @@ export const METHODS: Record<string, Handler> = {
       editItems(ctx, [j], (d) => void (r = unsolderJunction(d as CircuitDoc, j)));
       return r ?? { through: 0, detached: 0 };
     }
-    const comp = resolveId(doc, String(need(p.comp, 'comp or junction')));
+    const pin = p.pin !== undefined ? pinShorthand(String(p.pin)) : null;
+    const comp = resolveId(doc, String(need(pin?.ref ?? p.comp, 'pin ("R1.2"), comp or junction')));
     const c = doc.items[comp];
     if (c.type !== 'component') fail('bad_params', 'comp must be a part');
-    const port = findPort(doc, c as ComponentItem, p.port);
+    const port = findPort(doc, c as ComponentItem, pin?.port ?? p.port);
     let r: unknown = null;
     editItems(ctx, [comp], (d) => void (r = unsolderPort(d as CircuitDoc, comp, port)));
     return r ?? { through: 0, detached: 0 };
@@ -1486,7 +1635,8 @@ export const METHODS: Record<string, Handler> = {
       return fail('bad_params', `Symbol DSL: ${(e as Error).message}`);
     }
     ctx.tx.edit(null, (d) => void (d.symbols[id] = def), { allPages: true });
-    if (p.saveToLibrary !== false) saveUserSymbol(def);
+    // into the user's library only once the call (or the whole batch) has gone through
+    if (p.saveToLibrary !== false) ctx.tx.afterCommit.push(() => saveUserSymbol(def));
     return { id, pins: def.ports.map((pp) => ({ id: pp.id, name: pp.name, x: pp.x, y: pp.y, side: pp.side })) };
   },
   'symbols.fromSvg': (p, ctx) => {
@@ -1501,7 +1651,7 @@ export const METHODS: Record<string, Handler> = {
   },
   'symbols.fromItems': (p, ctx) => {
     const doc = ctx.tx.doc;
-    const ids = resolveIds(doc, p.ids);
+    const ids = someIds(doc, p.ids);
     const page = itemPage(doc, doc.items[ids[0]]);
     const drawing = selectionToDrawing(viewDoc(doc, page), ids) ?? fail('bad_params', 'Nothing visible to draw');
     const made = METHODS['symbols.create']({ name: p.name, w: drawing.w, h: drawing.h, draw: primsToDsl(drawing.prims), ports: p.ports ?? '', prefix: p.prefix, saveToLibrary: p.saveToLibrary }, ctx) as { id: string };
@@ -1539,10 +1689,11 @@ export const METHODS: Record<string, Handler> = {
     let net: Net | undefined;
     if (p.wire) net = nets.find((n) => n.wires.includes(resolveId(doc, String(p.wire))));
     else {
-      const comp = resolveId(doc, String(need(p.comp, 'comp or wire')));
+      const pin = p.pin !== undefined ? pinShorthand(String(p.pin)) : null;
+      const comp = resolveId(doc, String(need(pin?.ref ?? p.comp, 'pin ("R1.2"), comp or wire')));
       const c = doc.items[comp];
       if (c.type !== 'component') fail('bad_params', 'comp must be a part');
-      const port = findPort(doc, c as ComponentItem, p.port);
+      const port = findPort(doc, c as ComponentItem, pin?.port ?? p.port);
       net = nets.find((n) => n.pins.some((q) => q.comp === comp && q.port === port));
     }
     return net ? { name: net.name, names: net.names, wires: net.wires, pins: net.pins.map((q) => `${q.ref}.${q.portName || q.port}`) } : null;
@@ -1572,7 +1723,9 @@ export const METHODS: Record<string, Handler> = {
   },
 
   /* ---------------- history ---------------- */
-  'history.undo': (p) => {
+  'history.undo': (p, ctx) => {
+    if (ctx?.inBatch) fail('bad_params', 'history.undo can’t run inside a batch');
+    assertWritable();
     const step = agentPast[agentPast.length - 1] ?? fail('nothing', 'Nothing of yours to undo');
     const clash = conflicts(sharedDoc(), step.after);
     if (clash.length && !p.force) fail('conflict', `Changed since by someone else: ${clash.slice(0, 10).join(', ')} (pass force to undo anyway)`);
@@ -1581,10 +1734,11 @@ export const METHODS: Record<string, Handler> = {
     agentFuture.push(step);
     noteOwned(step.before);
     setAgent({ steps: agentPast.length, redoable: agentFuture.length });
-    logAgent({ kind: 'call', method: 'history.undo', text: `Undid: ${step.label}` });
     return { undone: step.label };
   },
-  'history.redo': () => {
+  'history.redo': (_p, ctx) => {
+    if (ctx?.inBatch) fail('bad_params', 'history.redo can’t run inside a batch');
+    assertWritable();
     const step = agentFuture[agentFuture.length - 1] ?? fail('nothing', 'Nothing to redo');
     const clash = conflicts(sharedDoc(), step.before);
     if (clash.length) fail('conflict', `Changed since by someone else: ${clash.slice(0, 10).join(', ')}`);
@@ -1593,7 +1747,6 @@ export const METHODS: Record<string, Handler> = {
     agentPast.push(step);
     noteOwned(step.after);
     setAgent({ steps: agentPast.length, redoable: agentFuture.length });
-    logAgent({ kind: 'call', method: 'history.redo', text: `Redid: ${step.label}` });
     return { redone: step.label };
   },
   'history.steps': () => agentPast.map((s) => ({ label: s.label, items: Object.keys(s.after.items).length })),
@@ -1651,10 +1804,21 @@ export const METHODS: Record<string, Handler> = {
         throw new AgentError(err.code ?? 'error', `calls[${i}] ${method}: ${err.message}`);
       }
     }
-    return { results };
+    if (!p.includeHealth) return { results };
+    return { results, health: health(ctx.tx.doc) };
   },
 };
 
+
+/** Rule-check counts for a batch's includeHealth (the first issues spelled out). */
+function health(doc: CircuitDoc) {
+  const { active } = splitIgnored(runErc(doc), doc.settings.ercIgnored);
+  return {
+    errors: active.filter((i) => i.severity === 'error').length,
+    warnings: active.filter((i) => i.severity === 'warning').length,
+    issues: active.slice(0, 12).map((i) => ({ severity: i.severity, message: i.message, items: i.items.slice(0, 6) })),
+  };
+}
 
 /** Fills "$n.path" strings with values from earlier batch results. */
 function refs(v: unknown, results: unknown[]): any {

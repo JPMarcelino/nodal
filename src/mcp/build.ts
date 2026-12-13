@@ -1,26 +1,32 @@
 import { current, type Draft } from 'immer';
 import { makeAnchor, nextStep } from '../model/callout';
 import { docBounds, itemBounds, makeComponent, makeShape, uid } from '../model/doc';
-import { eq, measureText, projectOnSegment, snap } from '../model/geometry';
+import { eq, projectOnSegment, snap } from '../model/geometry';
+import { measureTextShape } from '../model/shapeText';
+import { computeNets } from '../model/netlist';
 import { packInk } from '../model/ink';
 import {
   alignItems,
   annotate,
   deleteItems,
   distributeItems,
+  extractFragment,
   flipItems,
   followParts,
+  groupItems,
+  insertFragment,
   rotateItems,
   routeWireAround,
   solderWires,
   translateDetached,
   translateItems,
   turnPivot,
+  ungroupItems,
   unsolderJunction,
   unsolderPort,
   type AlignMode,
 } from '../model/ops';
-import { itemPage, viewDoc } from '../model/pages';
+import { docPages as docPagesOf, itemPage, viewDoc } from '../model/pages';
 import { getSymbol, instanceSymbol, librarySymbols } from '../model/registry';
 import { rectCentre } from '../model/rotation';
 import { MISSING_SYMBOL } from '../model/symbols';
@@ -28,7 +34,7 @@ import { compileSource, type SymbolSource } from '../model/symbols/dsl';
 import type { CircuitDoc, ComponentItem, Item, Point, Rect, ShapeItem, ShapeKind, WireItem, WireStyle } from '../model/types';
 import { commitWire, type WireTarget } from '../model/wireCommit';
 import { hitWire, portPosition, wirePolyline } from '../model/wires';
-import { fail, findPort, isPoint, num, parsePinRef, point, r1, resolveId, resolveIds, type P, type Tx, xy, NodalError } from './engine';
+import { editDistance, fail, findPort, isPoint, num, parsePinRef, point, r1, resolveId, resolveIds, suggestRefs, type P, type Tx, xy, NodalError } from './engine';
 import { partView } from './inspect';
 
 /**
@@ -59,6 +65,10 @@ export const OPS = [
   'unsolder',
   'symbol',
   'annotate',
+  'rail',
+  'duplicate',
+  'group',
+  'ungroup',
 ] as const;
 
 type Op = (tx: Tx, p: P) => unknown;
@@ -73,13 +83,7 @@ function rotOf(v: unknown): ComponentItem['rot'] {
 /** Words within a small edit distance (typos), for "did you mean". */
 function close(a: string, b: string): boolean {
   if (Math.abs(a.length - b.length) > 2 || a.length < 4) return false;
-  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
-  for (let i = 1; i <= a.length; i++) {
-    const cur = [i];
-    for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-    prev = cur;
-  }
-  return prev[b.length] <= (a.length > 6 ? 2 : 1);
+  return editDistance(a, b) <= (a.length > 6 ? 2 : 1);
 }
 
 /** A symbol id that exists, or an error naming close matches. */
@@ -112,13 +116,26 @@ const pinsOf = (doc: CircuitDoc, id: string) => {
 /* Placement                                                           */
 /* ------------------------------------------------------------------ */
 
-function placeAt(tx: Tx, page: string, p: P, size: { w: number; h: number }): Point {
+/** Where a part's centre must go so that one of its pins lands on `target`. */
+function centreForPin(doc: CircuitDoc, symbol: string, rot: ComponentItem['rot'], flip: boolean, pin: unknown, target: Point): Point {
+  const probe = makeComponent(doc, symbol, 0, 0, rot, flip);
+  const port = findPort(doc, probe, pin);
+  const pos = portPosition(doc, probe, port) ?? fail('not_found', `no pin ${pin}`);
+  return { x: target.x - pos.pt.x, y: target.y - pos.pt.y };
+}
+
+function placeAt(tx: Tx, page: string, p: P, size: { w: number; h: number }, symbol: string, rot: ComponentItem['rot']): Point {
   const view = viewDoc(tx.doc, page);
+  if (p.pin_at !== undefined || p.pinAt !== undefined) {
+    const pa = (p.pin_at ?? p.pinAt) as P;
+    if (!pa || typeof pa !== 'object' || pa.pin === undefined) fail('bad_params', 'pin_at needs {pin: "1", at: [x, y]}');
+    return centreForPin(tx.doc, symbol, rot, !!(p.flip ?? p.flipX), pa.pin, point(pa.at, 'pin_at.at'));
+  }
   if (p.at !== undefined) return point(p.at, 'at');
   if (p.x !== undefined || p.y !== undefined) return { x: num(p.x ?? 0, 'x'), y: num(p.y ?? 0, 'y') };
   if (p.beside) {
     const b = p.beside as P;
-    const of = resolveId(view, b.of ?? b.ref ?? b.id, page);
+    const of = resolveId(view, b.of ?? b.ref ?? b.id ?? fail('bad_params', 'beside needs of: "R1"'), page);
     const ob = itemBounds(view, view.items[of]) ?? fail('bad_params', 'beside.of has no box');
     const gap = b.gap === undefined ? 40 : num(b.gap, 'beside.gap');
     const side = String(b.side ?? 'right');
@@ -150,9 +167,10 @@ const place: Op = (tx, p) => {
   const def = getSymbol(tx.doc, symbol);
   const rot = rotOf(p.rot);
   const size = rot % 180 ? { w: def.h, h: def.w } : { w: def.w, h: def.h };
-  let at = placeAt(tx, page, p, size);
+  let at = placeAt(tx, page, p, size, symbol, rot);
   const grid = tx.doc.settings.grid || 10;
-  if (p.snap !== false) at = { x: snap(at.x, grid), y: snap(at.y, grid) };
+  // pin_at means exactly there; parts whose pins sit off the grid would otherwise miss the spot
+  if (p.snap !== false && p.pin_at === undefined && p.pinAt === undefined) at = { x: snap(at.x, grid), y: snap(at.y, grid) };
   if (p.ref !== undefined) {
     const ref = String(p.ref);
     const taken = Object.values(viewDoc(tx.doc, page).items).find((i) => i.type === 'component' && i.ref === ref);
@@ -225,7 +243,11 @@ export function wireTarget(doc: CircuitDoc, t: unknown, what: string): WireTarge
     if (it?.type === 'junction') return { kind: 'junction', id: it.id, pt: { x: it.x, y: it.y } };
     if (/^\s*-?[\d.]+\s*,\s*-?[\d.]+\s*$/.test(t)) return targetAt(doc, point(t, what));
     const refs = Object.values(doc.items).flatMap((i) => (i.type === 'component' ? [i.ref] : []));
-    if (t.includes('.')) return fail('not_found', `${what}: no part "${t.slice(0, t.indexOf('.'))}" (parts: ${refs.slice(0, 40).join(', ') || 'none yet'})`);
+    if (t.includes('.')) {
+      const head = t.slice(0, t.indexOf('.'));
+      const { near } = suggestRefs(doc, head);
+      return fail('not_found', `${what}: no part "${head}"${near.length ? ` — did you mean ${near.join(', ')}?` : ''} (parts: ${refs.slice(0, 40).join(', ') || 'none yet'})`);
+    }
     return fail('bad_params', `${what}: "${t}" is not a pin like "R1.2" (part ref + "." + pin id or name)`);
   }
   if (isPoint(t)) return targetAt(doc, point(t, what));
@@ -281,13 +303,28 @@ function targetPage(tx: Tx, p: P, ...targets: unknown[]): string {
   return tx.page;
 }
 
+/** A wire end on `page`, explaining a part that is on another page (wires never cross pages). */
+function pageTarget(view: CircuitDoc, tx: Tx, page: string, t: unknown, what: string): WireTarget {
+  try {
+    return wireTarget(view, t, what);
+  } catch (e) {
+    if (!(e instanceof NodalError) || e.code !== 'not_found') throw e;
+    const key = typeof t === 'string' && t.includes('.') ? t.slice(0, t.indexOf('.')).trim() : t && typeof t === 'object' && !Array.isArray(t) ? ((t as P).ref ?? (t as P).comp ?? (t as P).part) : undefined;
+    if (typeof key !== 'string') throw e;
+    const other = Object.values(tx.doc.items).find((i): i is ComponentItem => i.type === 'component' && i.ref.toLowerCase() === key.toLowerCase() && itemPage(tx.doc, i) !== page);
+    if (!other) throw e;
+    const pages = new Map(docPagesOf(tx.doc).map((pg) => [pg.id, pg.name]));
+    return fail('cross_page', `${what}: ${other.ref} is on page '${pages.get(itemPage(tx.doc, other))}' but this wire is on page '${pages.get(page)}' — wires can't cross pages: put matching net-label symbols (same value) on both pages, e.g. op rail {pins:["${other.ref}.1"], symbol:"net-label", value:"SIG"}`);
+  }
+}
+
 function connectOne(tx: Tx, p: P, from: unknown, to: unknown): string | null {
   const page = targetPage(tx, p, from, to);
   let id: string | null = null;
   tx.edit(page, (d) => {
     const view = current(d) as CircuitDoc;
-    const start = wireTarget(view, from, 'from');
-    const end = wireTarget(view, to, 'to');
+    const start = pageTarget(view, tx, page, from, 'from');
+    const end = pageTarget(view, tx, page, to, 'to');
     const via = Array.isArray(p.via) ? (p.via as unknown[]).map((v, i) => point(v, `via[${i}]`)) : [];
     const angle = p.angle === '45' || p.angle === 45 || p.angle === 'any' ? (String(p.angle) as '45' | 'any') : 'ortho';
     id = commitWire(d as CircuitDoc, start, end, {
@@ -371,7 +408,11 @@ const label: Op = (tx, p) => {
   else if (p.pin !== undefined) {
     const pin = parsePinRef(tx.doc, String(p.pin)) ?? fail('bad_params', `pin "${p.pin}" is not like "R1.2"`);
     const w = Object.values(tx.doc.items).find((i): i is WireItem => i.type === 'wire' && [i.a, i.b].some((e) => e.kind === 'port' && e.comp === pin.comp && e.port === pin.port));
-    wid = w?.id ?? fail('not_found', `no wire on ${p.pin} to label (wire it first, or place a "net-label" symbol)`);
+    // reached through a junction or a touch: label a wire of the pin's net, on the pin's page
+    const net = w ? null : computeNets(tx.doc).find((n) => n.pins.some((q) => q.comp === pin.comp && q.port === pin.port));
+    const pg = itemPage(tx.doc, tx.doc.items[pin.comp]);
+    const viaNet = net?.wires.find((id) => tx.doc.items[id] && itemPage(tx.doc, tx.doc.items[id]) === pg);
+    wid = w?.id ?? viaNet ?? fail('not_found', `no wire on ${p.pin}'s net to label (wire it first, or use op rail {pins:["${p.pin}"], symbol:"net-label", value:"${String(p.text ?? p.label ?? 'NAME')}"})`);
   } else return fail('bad_params', 'label needs wire or pin');
   if (tx.doc.items[wid]?.type !== 'wire') fail('bad_params', `${wid} is not a wire`);
   tx.editItems([wid], (d) => {
@@ -390,6 +431,7 @@ const ids = (tx: Tx, p: P) => resolveIds(tx.doc, p.ids ?? p.id ?? p.refs, 'ids')
 
 const move: Op = (tx, p) => {
   const on = ids(tx, p);
+  if (!on.length) return { ids: [], by: [0, 0] };
   let dx: number;
   let dy: number;
   if (p.to !== undefined) {
@@ -407,6 +449,7 @@ const move: Op = (tx, p) => {
 
 const rotate: Op = (tx, p) => {
   const on = ids(tx, p);
+  if (!on.length) return { ids: [] };
   const deg = Number(p.deg ?? 90);
   if (![90, -90, 180, -180, 270].includes(deg)) fail('bad_params', 'deg must be 90, -90, 180 or 270');
   tx.editItems(on, (d, these, base) => {
@@ -422,6 +465,7 @@ const rotate: Op = (tx, p) => {
 
 const flip: Op = (tx, p) => {
   const on = ids(tx, p);
+  if (!on.length) return { ids: [] };
   tx.editItems(on, (d, these) => flipItems(d as CircuitDoc, new Set(these), p.axis === 'y' ? 'y' : 'x'));
   return { ids: on };
 };
@@ -429,6 +473,7 @@ const flip: Op = (tx, p) => {
 const ALIGN: AlignMode[] = ['left', 'hcenter', 'right', 'top', 'vcenter', 'bottom'];
 const align: Op = (tx, p) => {
   const on = ids(tx, p);
+  if (!on.length) return { ids: [] };
   const mode = String(p.mode ?? '') as AlignMode;
   if (!ALIGN.includes(mode)) fail('bad_params', `mode must be ${ALIGN.join(', ')}`);
   tx.editItems(on, (d, these) => alignItems(d as CircuitDoc, these, mode));
@@ -437,6 +482,7 @@ const align: Op = (tx, p) => {
 
 const distribute: Op = (tx, p) => {
   const on = ids(tx, p);
+  if (!on.length) return { ids: [] };
   tx.editItems(on, (d, these) => distributeItems(d as CircuitDoc, these, p.axis === 'y' ? 'y' : 'x'));
   return { ids: on };
 };
@@ -445,6 +491,7 @@ const NESTED = new Set(['style', 'labelStyle', 'refStyle', 'valueStyle', 'props'
 const LOCKED = new Set(['id', 'type', 'page', 'a', 'b']);
 const update: Op = (tx, p) => {
   const on = ids(tx, p);
+  if (!on.length) return { ids: [] };
   const patch = (p.set ?? p.patch ?? {}) as P;
   if (typeof patch !== 'object') fail('bad_params', 'set must be an object');
   const unset = Array.isArray(p.unset) ? (p.unset as unknown[]).map(String) : [];
@@ -455,6 +502,10 @@ const update: Op = (tx, p) => {
       const it = d.items[id] as P;
       for (const [k, v] of Object.entries(patch)) {
         if (k === 'rot' && it.type === 'component') it.rot = rotOf(v);
+        else if ((k === 'flip' || k === 'flipX') && it.type === 'component') {
+          if (v) it.flipX = true;
+          else delete it.flipX;
+        }
         else if (k === 'at' && (it.type === 'component' || it.type === 'junction' || it.type === 'shape')) Object.assign(it, point(v, 'set.at'));
         else if (k === 'props' && v && typeof v === 'object') it.props = { ...(it.props ?? {}), ...Object.fromEntries(Object.entries(v as P).map(([pk, pv]) => [pk, String(pv)])) };
         else if (NESTED.has(k) && v && typeof v === 'object' && !Array.isArray(v) && it[k] && typeof it[k] === 'object') it[k] = { ...it[k], ...v };
@@ -470,6 +521,7 @@ const update: Op = (tx, p) => {
 
 const del: Op = (tx, p) => {
   const on = ids(tx, p);
+  if (!on.length) return { deleted: [] };
   tx.editItems(on, (d, these) => deleteItems(d as CircuitDoc, these));
   return { deleted: on.filter((id) => !tx.doc.items[id]) };
 };
@@ -574,14 +626,15 @@ function addShape(d: Draft<CircuitDoc>, p: P): ShapeItem {
     s = makeShape(doc, kind, at.x, at.y, num(size.x, 'w'), num(size.y, 'h'));
   }
   if (p.text !== undefined) s.text = String(p.text);
+  if (kind === 'callout') s.step = nextStep(doc);
+  // the look first: a text box is measured in its own font, size and weight
+  for (const k of ['fill', 'stroke', 'strokeWidth', 'fontSize', 'textColor', 'bold', 'italic', 'font', 'dash', 'radius', 'fillOpacity'] as const) if (p[k] !== undefined) (s as P)[k] = p[k];
+  if (p.props && typeof p.props === 'object') for (const [k, v] of Object.entries(p.props as P)) if (!SHAPE_LOCKED.has(k)) (s as P)[k] = v;
   if (kind === 'text' && !s.w) {
-    const m = measureText(s.text ?? '', s.fontSize ?? 16);
+    const m = measureTextShape(s);
     s.w = Math.ceil(m.w);
     s.h = Math.ceil(m.h);
   }
-  if (kind === 'callout') s.step = nextStep(doc);
-  for (const k of ['fill', 'stroke', 'strokeWidth', 'fontSize', 'textColor', 'bold', 'dash', 'radius', 'fillOpacity'] as const) if (p[k] !== undefined) (s as P)[k] = p[k];
-  if (p.props && typeof p.props === 'object') for (const [k, v] of Object.entries(p.props as P)) if (!SHAPE_LOCKED.has(k)) (s as P)[k] = v;
   d.items[s.id] = s;
   return s;
 }
@@ -653,6 +706,103 @@ const annotateOp: Op = (tx) => {
   return { refs: Object.values(tx.doc.items).flatMap((i) => (i.type === 'component' ? [i.ref] : [])) };
 };
 
+/* ------------------------------------------------------------------ */
+/* Rails, copies, groups                                               */
+/* ------------------------------------------------------------------ */
+
+const SIDE_VEC: Record<string, Point> = { left: { x: -1, y: 0 }, right: { x: 1, y: 0 }, top: { x: 0, y: -1 }, bottom: { x: 0, y: 1 } };
+/** A vector turned clockwise on screen (y down) by rot degrees. */
+const turn = (v: Point, rot: number): Point => {
+  let o = v;
+  for (let i = 0; i < ((rot / 90) % 4 + 4) % 4; i++) o = { x: -o.y, y: o.x };
+  return o;
+};
+
+/**
+ * A ground / supply / net-label symbol off each pin, its body pointing away
+ * from the part, wired to the pin: the clean way to tie pins to a rail
+ * without long supply wires.
+ */
+const rail: Op = (tx, p) => {
+  const pins = Array.isArray(p.pins) ? (p.pins as unknown[]) : p.pin !== undefined ? [p.pin] : fail('bad_params', 'rail needs pins: ["V1.-", "C1.2"]');
+  if (!pins.length) fail('bad_params', 'rail needs at least one pin');
+  const symbol = needSymbol(tx.doc, p.symbol ?? 'gnd');
+  const def = getSymbol(tx.doc, symbol);
+  if (def.ports.length !== 1) fail('bad_params', `rail symbol must have one pin (${symbol} has ${def.ports.length}): use gnd, vcc, vee, net-label…`);
+  const port = def.ports[0];
+  const gap = p.gap === undefined ? 30 : num(p.gap, 'gap');
+  const grid = tx.doc.settings.grid || 10;
+  const out: { pin: string; id: string; ref: string; wire: string | null }[] = [];
+  for (const [i, raw] of pins.entries()) {
+    const page = targetPage(tx, p, raw);
+    const view = viewDoc(tx.doc, page);
+    const t = wireTarget(view, raw, `pins[${i}]`);
+    if (t.kind !== 'port') return fail('bad_params', `pins[${i}] must be a pin like "R1.2"`);
+    const dir = t.dir ?? { x: 0, y: 1 };
+    // the symbol's body lies opposite its pin's outward side; keep it upright unless that points back into the part
+    const body0 = { x: -SIDE_VEC[port.side].x, y: -SIDE_VEC[port.side].y };
+    const rot = ([0, 90, 180, 270] as const).find((r) => {
+      if (r === 0 && body0.x * dir.x + body0.y * dir.y >= 0) return true;
+      const b = turn(body0, r);
+      return b.x === dir.x && b.y === dir.y;
+    }) ?? 0;
+    const target = { x: snap(t.pt.x + dir.x * gap, grid), y: snap(t.pt.y + dir.y * gap, grid) };
+    const at = centreForPin(tx.doc, symbol, rot, false, port.id, target);
+    const placed = place(tx, { symbol, at: [at.x, at.y], rot, snap: false, page, ...(p.value !== undefined ? { value: p.value } : {}) }) as { id: string; ref: string };
+    const wid = connectOne(tx, { page, angle: 'ortho' }, raw, `${placed.id}.${port.id}`);
+    out.push({ pin: String(typeof raw === 'string' ? raw : JSON.stringify(raw)), id: placed.id, ref: placed.ref, wire: wid });
+  }
+  return { rails: out };
+};
+
+/** Copies items (with the wires and junctions between them) with fresh refs, offset by `by`. */
+const duplicate: Op = (tx, p) => {
+  const on = ids(tx, p);
+  if (!on.length) return { ids: [] };
+  const from = itemPage(tx.doc, tx.doc.items[on[0]]);
+  const page = p.page !== undefined ? tx.resolvePage(p.page) : from;
+  const view = viewDoc(tx.doc, from);
+  const set = new Set(on.filter((id) => itemPage(tx.doc, tx.doc.items[id]) === from));
+  // wires running between two copied items come along
+  for (const it of Object.values(view.items)) {
+    if (it.type !== 'wire') continue;
+    const inside = (e: WireItem['a']) => (e.kind === 'port' && set.has(e.comp)) || (e.kind === 'junction' && set.has(e.id));
+    if (inside(it.a) && inside(it.b)) set.add(it.id);
+  }
+  const frag = extractFragment(view, set);
+  const g = (tx.doc.settings.grid || 10) * 4;
+  const by = p.by !== undefined ? point(p.by, 'by') : { x: num(p.dx ?? (page === from ? g : 0), 'dx'), y: num(p.dy ?? (page === from ? g : 0), 'dy') };
+  let made: string[] = [];
+  tx.edit(page, (d) => void (made = insertFragment(d as CircuitDoc, frag, by.x, by.y)));
+  const refs = made.flatMap((id) => {
+    const it = tx.doc.items[id];
+    return it?.type === 'component' ? [it.ref] : [];
+  });
+  return { ids: made.filter((id) => tx.doc.items[id]), refs };
+};
+
+const group: Op = (tx, p) => {
+  const on = ids(tx, p);
+  if (on.length < 2) fail('bad_params', 'group needs at least 2 items');
+  const pages = new Set(on.map((id) => itemPage(tx.doc, tx.doc.items[id])));
+  if (pages.size > 1) fail('bad_params', 'the items of a group must be on one page');
+  let gid: string | null = null;
+  tx.editItems(on, (d, these) => void (gid = groupItems(d as CircuitDoc, these, undefined, p.name !== undefined ? String(p.name) : undefined)));
+  return { id: gid, members: on };
+};
+
+const ungroup: Op = (tx, p) => {
+  // a group id, or items of groups
+  const key = p.id ?? p.group;
+  let on: string[];
+  if (typeof key === 'string' && tx.doc.groups[key]) on = Object.values(tx.doc.items).filter((i) => i.group === key).map((i) => i.id);
+  else on = ids(tx, p);
+  if (!on.length) return { ungrouped: 0 };
+  let n = 0;
+  tx.editItems(on, (d, these) => void (n += ungroupItems(d as CircuitDoc, these)));
+  return { ungrouped: n };
+};
+
 export const OP_HANDLERS: Record<(typeof OPS)[number], Op> = {
   place,
   connect,
@@ -674,25 +824,44 @@ export const OP_HANDLERS: Record<(typeof OPS)[number], Op> = {
   unsolder,
   symbol: symbolOp,
   annotate: annotateOp,
+  rail,
+  duplicate,
+  group,
+  ungroup,
 };
 
-/** Fills "$n" / "$n.path" strings with earlier results; "$n.<pin>" becomes "<id of op n>.<pin>". */
-export function fillRefs(v: unknown, results: unknown[]): unknown {
+/** Keys whose strings are literal text ("$5" is a price, not a reference). */
+const LITERAL = new Set(['text', 'draw', 'say', 'name', 'ports', 'fields', 'keywords', 'prompt']);
+/** Keys where "$n.path" is filled only when it names something real (else kept: "$5.99"). */
+const SOFT = new Set(['value', 'label']);
+
+/**
+ * Fills "$n" / "$n.path" strings with earlier results: "$0" is op 0's id (or
+ * its whole result when it made no single item), "$0.ref" a field of it, and
+ * "$0.<pin>" becomes "<id of op 0>.<pin>".
+ */
+export function fillRefs(v: unknown, results: unknown[], key?: string): unknown {
   if (typeof v === 'string') {
+    if (key && LITERAL.has(key)) return v;
     const m = /^\$(\d+)((?:\.[^.]+)*)$/.exec(v);
     if (!m) return v;
     const n = Number(m[1]);
-    if (n >= results.length) fail('bad_params', `${v}: op #${n} has not run yet (only earlier ops can be referenced)`);
-    let out: unknown = results[n];
     const path = m[2].split('.').filter(Boolean);
+    const soft = !!key && SOFT.has(key);
+    if (n >= results.length) return soft ? v : fail('bad_params', `${v}: op #${n} has not run yet (only earlier ops can be referenced)`);
+    const res = results[n];
+    if (soft && !path.length) return v;
+    if (!path.length) return res && typeof res === 'object' && typeof (res as P).id === 'string' ? (res as P).id : res;
+    let out: unknown = res;
     for (const k of path) out = out && typeof out === 'object' ? (out as P)[k] : undefined;
     if (out !== undefined) return out;
-    const id = (results[n] as P)?.id;
-    if (typeof id === 'string' && path.length) return `${id}.${path.join('.')}`;
+    if (soft) return v;
+    const id = (res as P)?.id;
+    if (typeof id === 'string') return `${id}.${path.join('.')}`;
     return fail('bad_params', `${v}: nothing at that path`);
   }
-  if (Array.isArray(v)) return v.map((x) => fillRefs(x, results));
-  if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, fillRefs(x, results)]));
+  if (Array.isArray(v)) return v.map((x) => fillRefs(x, results, key));
+  if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, fillRefs(x, results, k)]));
   return v;
 }
 

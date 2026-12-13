@@ -53,6 +53,8 @@ export interface AgentState {
   /** Agents connected to the bridge right now. */
   clients: number;
   status: AgentStatus;
+  /** When the status last changed (the cursor fades out a few seconds after done). */
+  statusAt: number;
   name: string;
   color: string;
   goal: string;
@@ -125,6 +127,7 @@ export const useAgent = create<AgentState>(() => ({
   linkError: null,
   clients: 0,
   status: 'idle',
+  statusAt: 0,
   name: 'AI agent',
   color: AGENT_COLOR,
   goal: '',
@@ -151,6 +154,11 @@ export const useAgent = create<AgentState>(() => ({
 
 export const A = () => useAgent.getState();
 export const setAgent = (p: Partial<AgentState> | ((s: AgentState) => Partial<AgentState>)) => useAgent.setState(p);
+
+/** Stamps status changes. */
+useAgent.subscribe((s, prev) => {
+  if (s.status !== prev.status && s.statusAt === prev.statusAt) useAgent.setState({ statusAt: Date.now() });
+});
 
 /** Keeps the user's link and guard choices across visits. */
 useAgent.subscribe((s, prev) => {

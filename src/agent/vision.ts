@@ -1,6 +1,6 @@
 import { docBounds, itemBounds } from '../model/doc';
 import { runErc, splitIgnored } from '../model/erc';
-import { rectsIntersect } from '../model/geometry';
+import { rectsIntersect, segmentIntersectsRect } from '../model/geometry';
 import { computeNets } from '../model/netlist';
 import { resolvePage, viewDoc } from '../model/pages';
 import { instanceSymbol } from '../model/registry';
@@ -8,127 +8,9 @@ import type { CircuitDoc, ComponentItem, JunctionItem, Rect, WireItem } from '..
 import { portPosition, wirePolyline } from '../model/wires';
 import { S, sharedDoc } from '../store/store';
 
+export { buildVisionOverlay, niceStep, type VisionOpts } from './overlay';
+
 const r1 = (v: number) => Math.round(v * 100) / 100;
-const esc = (s: string) => s.replace(/[<>&"']/g, (c) => `&#${c.charCodeAt(0)};`);
-
-/** Picks a clean grid/ruler step (20, 50, 100, 200, 500…) that gives ~6–14 ticks along the longer side. */
-function niceStep(span: number, baseGrid: number): number {
-  const g = Math.max(5, Math.round(baseGrid || 10));
-  const candidates = [g * 2, g * 5, g * 10, g * 20, g * 50, g * 100, 50, 100, 200, 500, 1000]
-    .filter((v) => v >= g)
-    .sort((a, b) => a - b);
-  for (const step of candidates) {
-    if (span / step <= 14) return step;
-  }
-  return Math.max(100, Math.ceil(span / 10 / g) * g);
-}
-
-/**
- * Generates an optional SVG overlay for `doc.screenshot` so an AI agent can read
- * exact world coordinates (grid + rulers), component refs/ids/pins, and ERC markers
- * directly from the rendered PNG without modifying the document.
- */
-export function buildVisionOverlay(
-  doc: CircuitDoc,
-  box: Rect,
-  opts: { grid?: boolean; annotate?: boolean; theme: 'light' | 'dark' },
-): string {
-  const parts: string[] = [];
-  const dark = opts.theme === 'dark';
-
-  if (opts.grid) {
-    const gridColor = dark ? 'rgba(255,255,255,0.09)' : 'rgba(15,23,42,0.09)';
-    const axisColor = dark ? 'rgba(192,132,252,0.35)' : 'rgba(124,58,237,0.32)';
-    const labelBg = dark ? 'rgba(15,14,12,0.82)' : 'rgba(255,255,255,0.86)';
-    const labelFg = dark ? '#c4b5fd' : '#6d28d9';
-    const step = niceStep(Math.max(box.w, box.h), doc.settings.grid);
-    const x0 = Math.ceil(box.x / step) * step;
-    const y0 = Math.ceil(box.y / step) * step;
-    const lines: string[] = [];
-    const labels: string[] = [];
-
-    for (let x = x0; x <= box.x + box.w; x += step) {
-      const zero = Math.abs(x) < 1e-6;
-      lines.push(
-        `<line x1="${x}" y1="${box.y}" x2="${x}" y2="${box.y + box.h}" stroke="${zero ? axisColor : gridColor}" stroke-width="${zero ? 1.2 : 0.75}"${zero ? '' : ' stroke-dasharray="3 3"'}/>`,
-      );
-      const txt = String(Math.round(x));
-      const tw = txt.length * 5.6 + 6;
-      labels.push(
-        `<rect x="${x - tw / 2}" y="${box.y + 2}" width="${tw}" height="12" rx="3" fill="${labelBg}"/>` +
-          `<text x="${x}" y="${box.y + 11}" text-anchor="middle" font-size="8.5" font-family="monospace" font-weight="600" fill="${labelFg}">${txt}</text>`,
-      );
-    }
-    for (let y = y0; y <= box.y + box.h; y += step) {
-      const zero = Math.abs(y) < 1e-6;
-      lines.push(
-        `<line x1="${box.x}" y1="${y}" x2="${box.x + box.w}" y2="${y}" stroke="${zero ? axisColor : gridColor}" stroke-width="${zero ? 1.2 : 0.75}"${zero ? '' : ' stroke-dasharray="3 3"'}/>`,
-      );
-      const txt = String(Math.round(y));
-      const tw = txt.length * 5.6 + 6;
-      labels.push(
-        `<rect x="${box.x + 2}" y="${y - 6}" width="${tw}" height="12" rx="3" fill="${labelBg}"/>` +
-          `<text x="${box.x + 5}" y="${y + 3}" font-size="8.5" font-family="monospace" font-weight="600" fill="${labelFg}">${txt}</text>`,
-      );
-    }
-    parts.push(`<g class="agent-vision-grid">${lines.join('')}${labels.join('')}</g>`);
-  }
-
-  if (opts.annotate) {
-    const pinFill = dark ? '#38bdf8' : '#0284c7';
-    const pinBg = dark ? 'rgba(15,14,12,0.85)' : 'rgba(255,255,255,0.9)';
-    const badgeBg = dark ? 'rgba(192,132,252,0.22)' : 'rgba(124,58,237,0.12)';
-    const badgeStroke = dark ? '#c084fc' : '#7c3aed';
-    const badgeText = dark ? '#f3e8ff' : '#5b21b6';
-    const items: string[] = [];
-
-    for (const it of Object.values(doc.items)) {
-      if (it.hidden) continue;
-      if (it.type === 'component') {
-        const def = instanceSymbol(doc, it);
-        // Pin dots + pin id/name micro-labels
-        for (const p of def.ports) {
-          const pos = portPosition(doc, it, p.id);
-          if (!pos) continue;
-          const label = p.name && p.name !== p.id ? p.name : p.id;
-          const ox = pos.dir.x * 9;
-          const oy = pos.dir.y * 9;
-          const tw = label.length * 4.8 + 4;
-          items.push(
-            `<circle cx="${r1(pos.pt.x)}" cy="${r1(pos.pt.y)}" r="2.6" fill="${pinFill}" stroke="${pinBg}" stroke-width="1"/>` +
-              `<rect x="${r1(pos.pt.x + ox - tw / 2)}" y="${r1(pos.pt.y + oy - 5)}" width="${r1(tw)}" height="10" rx="2" fill="${pinBg}"/>` +
-              `<text x="${r1(pos.pt.x + ox)}" y="${r1(pos.pt.y + oy + 2.8)}" text-anchor="middle" font-size="7.5" font-family="monospace" font-weight="700" fill="${pinFill}">${esc(label)}</text>`,
-          );
-        }
-        // Compact ref + (x,y) tag above component bounds
-        const b = itemBounds(doc, it);
-        if (b) {
-          const tag = `${it.ref || it.id} (${Math.round(it.x)},${Math.round(it.y)})`;
-          const tw = tag.length * 4.8 + 6;
-          items.push(
-            `<rect x="${r1(b.x)}" y="${r1(b.y - 13)}" width="${r1(tw)}" height="11" rx="3" fill="${badgeBg}" stroke="${badgeStroke}" stroke-width="0.7"/>` +
-              `<text x="${r1(b.x + 3)}" y="${r1(b.y - 4.8)}" font-size="7.5" font-family="monospace" font-weight="600" fill="${badgeText}">${esc(tag)}</text>`,
-          );
-        }
-      }
-    }
-
-    // ERC issue markers so the AI sees electrical problems directly in the image
-    const { active } = splitIgnored(runErc(doc), doc.settings.ercIgnored);
-    for (const iss of active.slice(0, 60)) {
-      if (!iss.at) continue;
-      const col = iss.severity === 'error' ? '#ef4444' : '#f59e0b';
-      items.push(
-        `<circle cx="${r1(iss.at.x)}" cy="${r1(iss.at.y)}" r="7" fill="none" stroke="${col}" stroke-width="1.6" stroke-dasharray="3 2"/>` +
-          `<circle cx="${r1(iss.at.x)}" cy="${r1(iss.at.y)}" r="2" fill="${col}"/>`,
-      );
-    }
-
-    parts.push(`<g class="agent-vision-annotate">${items.join('')}</g>`);
-  }
-
-  return parts.join('');
-}
 
 /**
  * Single-call spatial + electrical inspection for AI agents: combines bounds,
@@ -205,6 +87,19 @@ export function inspectLayout(doc: CircuitDoc, page: string, includeErc = true) 
     }
   }
 
+  // Wires drawn straight through a part's body (rails, labels and tiny parts sit on wires on purpose)
+  const wiresThroughParts: { id: string; crosses: string[] }[] = [];
+  const bodies = comps.flatMap((c) => {
+    const b = itemBounds(view, c);
+    if (!b || instanceSymbol(view, c).prefix.startsWith('#') || b.w < 14 || b.h < 14) return [];
+    return [{ c, inner: shrink(b, 4) }];
+  });
+  for (const w of wires) {
+    const pts = wirePolyline(view, w);
+    const hit = bodies.filter(({ inner }) => pts.some((q, i) => i > 0 && segmentIntersectsRect(pts[i - 1], q, inner))).map(({ c }) => c.ref || c.id);
+    if (hit.length) wiresThroughParts.push({ id: w.id, crosses: hit });
+  }
+
   // User's live viewport & selection context
   const s = S();
   const userPage = resolvePage(sharedDoc(), s.page);
@@ -234,7 +129,7 @@ export function inspectLayout(doc: CircuitDoc, page: string, includeErc = true) 
     counts: { parts: comps.length, wires: wires.length, junctions: junctions.length, shapes: items.filter((i) => i.type === 'shape').length, nets: nets.length },
     userView: { page: userPage, samePage: userPage === page, zoom: r1(zoom), viewport, selection: userSelection },
     parts,
-    layoutIssues: { overlaps, offGrid, danglingWires },
+    layoutIssues: { overlaps, offGrid, danglingWires, wiresThroughParts },
   };
 
   if (includeErc) {

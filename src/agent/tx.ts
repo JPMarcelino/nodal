@@ -109,6 +109,8 @@ export class Tx {
   focus = new Set<string>();
   /** Page the work happened on (for the cursor and follow). */
   page?: string;
+  /** Side effects outside the circuit (the user's symbol library…), run only once the call or batch has gone through. */
+  afterCommit: (() => void)[] = [];
 
   constructor(
     public agentPage: () => string | undefined,
@@ -207,5 +209,6 @@ export function conflicts(doc: CircuitDoc, d: DocDiff): string[] {
   for (const k in d.symbols) if ((doc.symbols?.[k] ?? null) !== d.symbols[k]) out.push(`symbol:${k}`);
   if (d.settings !== undefined && doc.settings !== d.settings) out.push('settings');
   if (d.pages !== undefined && (doc.pages ?? null) !== d.pages) out.push('pages');
+  if (d.name !== undefined && doc.name !== d.name) out.push('name');
   return out;
 }

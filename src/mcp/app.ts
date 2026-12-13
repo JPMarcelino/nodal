@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, renameSync, writeFileSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
+import process from 'node:process';
 import type { Rect } from '../model/types';
 import { Engine, fail } from './engine';
 import { Human } from './human';
@@ -21,6 +22,8 @@ export interface AppOptions {
   autosave?: boolean;
 }
 
+let writeSeq = 0;
+
 /** The engine, the human's markup, the file on disk and the viewer, as one session. */
 export class App {
   engine: Engine;
@@ -36,7 +39,9 @@ export class App {
     this.file = opts.file ? resolve(opts.file) : null;
     this.autosave = opts.autosave ?? !!this.file;
     this.engine = new Engine(this.file && existsSync(this.file) ? Engine.parse(readFileSync(this.file, 'utf8')) : undefined);
-    this.engine.onChange(() => {
+    this.engine.onChange((why) => {
+      // switching the working page changes nothing on disk
+      if (why.startsWith('page ')) return;
       if (this.autosave && this.file) {
         try {
           this.write(this.file);
@@ -52,7 +57,8 @@ export class App {
   write(path: string, text: string | Uint8Array = this.engine.toText()) {
     const p = resolve(path);
     mkdirSync(dirname(p), { recursive: true });
-    const tmp = `${p}.tmp-${Date.now().toString(36)}`;
+    // pid + a counter: two writes in the same millisecond (or two servers on one file) never share a temp file
+    const tmp = `${p}.tmp-${process.pid}-${(++writeSeq).toString(36)}-${Date.now().toString(36)}`;
     writeFileSync(tmp, text);
     renameSync(tmp, p);
     return p;

@@ -53,6 +53,32 @@ export const isPoint = (v: unknown) =>
 
 export const xy = (p: Point): [number, number] => [r1(p.x), r1(p.y)];
 
+/** Levenshtein distance (small strings: refs, symbol ids, words). */
+export function editDistance(a: string, b: string): number {
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[b.length];
+}
+
+/** Refs of the parts (on `page` first), the closest to `key` first: for "did you mean" errors. */
+export function suggestRefs(doc: CircuitDoc, key: string, page?: string): { near: string[]; all: string[] } {
+  const parts = Object.values(doc.items).filter((i): i is ComponentItem => i.type === 'component' && !!i.ref);
+  const on = page ? parts.filter((c) => itemPage(doc, c) === page) : parts;
+  const all = [...new Set((on.length ? on : parts).map((c) => c.ref))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  const k = key.toLowerCase();
+  const near = all
+    .map((r) => ({ r, d: editDistance(k, r.toLowerCase()) }))
+    .filter(({ r, d }) => d <= Math.max(1, Math.floor(r.length / 3)) || (k.length >= 2 && r.toLowerCase().startsWith(k)))
+    .sort((a, b) => a.d - b.d)
+    .slice(0, 5)
+    .map(({ r }) => r);
+  return { near, all };
+}
+
 /** An item id, or a part's reference (R1; any case) — preferring parts on `page`. */
 export function resolveId(doc: CircuitDoc, key: unknown, page?: string): string {
   if (key && typeof key === 'object' && typeof (key as P).id === 'string') key = (key as P).id;
@@ -63,12 +89,15 @@ export function resolveId(doc: CircuitDoc, key: unknown, page?: string): string 
   let refs = parts.filter((c) => c.ref === k);
   if (!refs.length) refs = parts.filter((c) => c.ref.toLowerCase() === k.toLowerCase());
   if (refs.length) return (refs.find((c) => !page || itemPage(doc, c) === page) ?? refs[0]).id;
-  return fail('not_found', `No item or part "${k}"`);
+  const { near, all } = suggestRefs(doc, k, page);
+  const hint = near.length ? ` — did you mean ${near.join(', ')}?` : '';
+  const list = all.length ? ` (parts: ${all.slice(0, 40).join(', ')}${all.length > 40 ? ', …' : ''})` : ' (no parts yet)';
+  return fail('not_found', `No item or part "${k}"${hint}${list}`);
 }
 
 export function resolveIds(doc: CircuitDoc, keys: unknown, what = 'ids'): string[] {
   const list = Array.isArray(keys) ? keys : keys === undefined || keys === null ? fail('bad_params', `${what} is required`) : [keys];
-  return list.map((k) => resolveId(doc, k));
+  return [...new Set(list.map((k) => resolveId(doc, k)))];
 }
 
 /** The port id of a part for a pin given by id, name (any case) or 1-based index. */
@@ -184,11 +213,26 @@ export class Engine {
 
   /** Runs an edit as one undoable step; nothing changes when it throws. */
   transact<T>(label: string, fn: (tx: Tx) => T, page?: unknown): T {
-    const tx = new Tx(this.doc, this.page);
-    if (page !== undefined) tx.page = tx.resolvePage(page);
-    const out = fn(tx);
-    this.commit(label, tx.doc);
+    const { out, doc } = this.dryRun(fn, page);
+    this.commit(label, doc);
     return out;
+  }
+
+  /** Runs an edit on a copy and returns what it would make, without keeping it. */
+  dryRun<T>(fn: (tx: Tx) => T, page?: unknown): { out: T; doc: CircuitDoc } {
+    const tx = new Tx(this.doc, this.page);
+    if (page !== undefined && page !== null && page !== '') tx.page = tx.resolvePage(page);
+    const out = fn(tx);
+    return { out, doc: tx.doc };
+  }
+
+  /** Changes the working page (viewers showing the agent's page follow). */
+  setPage(id: string) {
+    const page = resolvePage(this.doc, id);
+    if (page === this.page) return page;
+    this.page = page;
+    this.emit(`page ${page}`);
+    return page;
   }
 
   commit(label: string, next: CircuitDoc) {

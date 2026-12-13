@@ -19,8 +19,8 @@ export type Notify = (method: string, params: unknown) => void;
 const err = (id: Msg['id'], code: number, message: string) => ({ jsonrpc: '2.0', id: id ?? null, error: { code, message } });
 const ok = (id: Msg['id'], result: unknown) => ({ jsonrpc: '2.0', id, result });
 
-/** Answers one JSON-RPC message (null for notifications). */
-export async function handleMessage(app: App, msg: Msg, notify: Notify = () => {}): Promise<unknown | null> {
+/** Answers one JSON-RPC message (null for notifications); `signal` aborts a long call (cancellation). */
+export async function handleMessage(app: App, msg: Msg, notify: Notify = () => {}, signal?: AbortSignal): Promise<unknown | null> {
   if (!msg || typeof msg !== 'object' || typeof msg.method !== 'string') return msg && 'id' in msg && !('result' in msg) && !('error' in msg) ? err(msg.id, -32600, 'Invalid request') : null;
   const isRequest = msg.id !== undefined && msg.id !== null;
   const p = msg.params ?? {};
@@ -43,7 +43,7 @@ export async function handleMessage(app: App, msg: Msg, notify: Notify = () => {
         const token = p._meta?.progressToken;
         let n = 0;
         const progress = token !== undefined ? (message: string) => notify('notifications/progress', { progressToken: token, progress: ++n, message }) : undefined;
-        return ok(msg.id, await callTool(app, String(p.name ?? ''), p.arguments ?? {}, { progress }));
+        return ok(msg.id, await callTool(app, String(p.name ?? ''), p.arguments ?? {}, { progress, signal }));
       }
       case 'resources/list':
         return ok(msg.id, { resources: RESOURCES });
@@ -64,10 +64,47 @@ export async function handleMessage(app: App, msg: Msg, notify: Notify = () => {
   }
 }
 
-/** Serves MCP on a readable / writable pair (process.stdin / stdout). */
-export function serveStdio(app: App, input: any, output: any, log: (s: string) => void = () => {}): void {
+export interface StdioServer {
+  /** Requests still being answered. */
+  inflight(): number;
+  /** Resolves once no request is in flight. */
+  idle(): Promise<void>;
+}
+
+const key = (id: unknown) => JSON.stringify(id);
+
+/**
+ * Serves MCP on a readable / writable pair (process.stdin / stdout).
+ * notifications/cancelled aborts the named request (a human_feedback wait
+ * stops at once) and its answer is never written, as the spec asks.
+ */
+export function serveStdio(app: App, input: any, output: any, log: (s: string) => void = () => {}): StdioServer {
   const write = (v: unknown) => output.write(`${JSON.stringify(v)}\n`);
   const notify: Notify = (method, params) => write({ jsonrpc: '2.0', method, params });
+  const running = new Map<string, AbortController>();
+  let pending = 0;
+  const idlers: (() => void)[] = [];
+  const settle = () => {
+    if (pending) return;
+    for (const fn of idlers.splice(0)) fn();
+  };
+  const handle = (m: Msg): Promise<unknown | null> => {
+    if (m && typeof m === 'object' && m.method === 'notifications/cancelled') {
+      const id = m.params?.requestId;
+      if (id !== undefined) running.get(key(id))?.abort();
+      return Promise.resolve(null);
+    }
+    const isCall = m && typeof m === 'object' && m.id !== undefined && m.id !== null && typeof m.method === 'string';
+    if (!isCall) return handleMessage(app, m, notify);
+    const ac = new AbortController();
+    const k = key(m.id);
+    running.set(k, ac);
+    return handleMessage(app, m, notify, ac.signal)
+      .then((answer) => (ac.signal.aborted ? null : answer))
+      .finally(() => {
+        if (running.get(k) === ac) running.delete(k);
+      });
+  };
   let buf = '';
   input.setEncoding?.('utf8');
   input.on('data', (chunk: string) => {
@@ -85,13 +122,22 @@ export function serveStdio(app: App, input: any, output: any, log: (s: string) =
         continue;
       }
       const list = Array.isArray(msg) ? msg : [msg];
-      Promise.all(list.map((m) => handleMessage(app, m, notify)))
+      pending++;
+      Promise.all(list.map(handle))
         .then((answers) => {
           const real = answers.filter((a) => a !== null);
           if (!real.length) return;
           write(Array.isArray(msg) ? real : real[0]);
         })
-        .catch((e) => log(`nodal-mcp: ${(e as Error).stack ?? e}`));
+        .catch((e) => log(`nodal-mcp: ${(e as Error).stack ?? e}`))
+        .finally(() => {
+          pending--;
+          settle();
+        });
     }
   });
+  return {
+    inflight: () => pending,
+    idle: () => (pending ? new Promise<void>((r) => idlers.push(r)) : Promise.resolve()),
+  };
 }

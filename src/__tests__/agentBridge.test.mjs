@@ -95,6 +95,50 @@ describe('agent bridge', () => {
     a.ws.close();
   });
 
+  it('cancels a call by its cancelKey (POST /cancel)', async () => {
+    const a = app();
+    expect(await a.opened).toBe(true);
+    const res = fetch(`${BASE}/rpc`, { method: 'POST', headers: { authorization: `Bearer ${token}` }, body: JSON.stringify({ method: 'doc.info', cancelKey: 'k1' }) }).then((r) => r.json());
+    await until(() => a.got.some((m) => m.type === 'call'));
+    const c = await fetch(`${BASE}/cancel`, { method: 'POST', headers: { authorization: `Bearer ${token}` }, body: JSON.stringify({ cancelKey: 'k1' }) }).then((r) => r.json());
+    expect(c.cancelled).toBe(true);
+    expect((await res).error?.code).toBe('cancelled');
+    const call = a.got.find((m) => m.type === 'call');
+    await until(() => a.got.some((m) => m.type === 'cancel' && m.id === call?.id));
+    a.ws.close();
+  });
+
+  it('cancels a call when its HTTP request is dropped', async () => {
+    const a = app();
+    expect(await a.opened).toBe(true);
+    const ac = new AbortController();
+    const t0 = Date.now();
+    const res = fetch(`${BASE}/rpc`, { method: 'POST', headers: { authorization: `Bearer ${token}` }, body: JSON.stringify({ method: 'doc.info' }), signal: ac.signal }).catch((e) => e.name);
+    await until(() => a.got.some((m) => m.type === 'call'));
+    ac.abort();
+    expect(await res).toBe('AbortError');
+    const call = a.got.find((m) => m.type === 'call');
+    await until(() => a.got.some((m) => m.type === 'cancel' && m.id === call?.id));
+    // well before the bridge's own 400 ms timeout would have cancelled it
+    expect(Date.now() - t0).toBeLessThan(350);
+    a.ws.close();
+  });
+
+  it('refuses a bad port instead of falling back to another one', async () => {
+    const run = (args) =>
+      new Promise((resolve) => {
+        const p = spawn(process.execPath, [BRIDGE, ...args], { env: { ...process.env, NODAL_AGENT_HOME: home, NODAL_AGENT_PORT: '' }, stdio: ['ignore', 'pipe', 'pipe'] });
+        let err = '';
+        p.stderr.on('data', (c) => (err += c));
+        p.on('exit', (code) => resolve({ code, err }));
+      });
+    const bad = await run(['methods', '--port=99999']);
+    expect(bad.code).toBe(2);
+    expect(bad.err).toMatch(/invalid port/);
+    expect((await run(['methods', '--port=abc'])).code).toBe(2);
+    expect((await run(['methods', `--port=${PORT}`])).code).toBe(0);
+  });
+
   it('exposes MCP tool annotations, bridge_status, and resources over stdio', async () => {
     const mcp = spawn(process.execPath, [BRIDGE, 'mcp', '--port', String(PORT)], {
       env: { ...process.env, NODAL_AGENT_HOME: home },

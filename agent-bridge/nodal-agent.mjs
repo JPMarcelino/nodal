@@ -16,21 +16,23 @@
  * "Authorization: Bearer <token>", the token is in ~/.config/nodal-agent/token):
  *   GET  /health                      { ok, app }
  *   GET  /methods                     the catalog (guide + methods)
- *   POST /rpc  {method, params}       → {result} | {error:{code,message}}
+ *   POST /rpc  {method, params, cancelKey?}  → {result} | {error:{code,message}}
+ *                                     (closing the request early cancels the call)
+ *   POST /cancel {cancelKey}          cancels the /rpc call sent with that key
  *   GET  /events                      server-sent events: the app's activity feed
  *
  * No dependencies; Node 18+.
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync, chmodSync } from 'node:fs';
-import { createServer } from 'node:http';
+import { createServer, request as httpRequest } from 'node:http';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const PORT = Number(process.env.NODAL_AGENT_PORT || argValue('--port') || 47821);
+const PORT = parsePort(process.env.NODAL_AGENT_PORT || argValue('--port') || '47821');
 const HOST = '127.0.0.1';
 const CONFIG_DIR = process.env.NODAL_AGENT_HOME || join(homedir(), '.config', 'nodal-agent');
 const TOKEN_FILE = join(CONFIG_DIR, 'token');
@@ -51,9 +53,22 @@ const ORIGINS = [
     .map((o) => new RegExp(`^${o.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`)),
 ];
 
+/** A flag's value: `--port 47821` or `--port=47821`. */
 function argValue(flag) {
+  const eq = process.argv.find((a) => a.startsWith(`${flag}=`));
+  if (eq) return eq.slice(flag.length + 1);
   const i = process.argv.indexOf(flag);
   return i > 0 ? process.argv[i + 1] : undefined;
+}
+
+/** A TCP port, or a clear exit (a typo must not silently fall back to another port). */
+function parsePort(v) {
+  const n = Number(v);
+  if (!/^\d+$/.test(String(v).trim()) || !Number.isInteger(n) || n < 1 || n > 65535) {
+    process.stderr.write(`[nodal-agent] invalid port "${v}": use a whole number from 1 to 65535 (--port 47821, --port=47821 or NODAL_AGENT_PORT)\n`);
+    process.exit(2);
+  }
+  return n;
 }
 
 const log = (...a) => process.stderr.write(`[nodal-agent] ${a.join(' ')}\n`);
@@ -72,16 +87,23 @@ function loadCatalog() {
 const EMBEDDED_CATALOG = null;
 let catalog = EMBEDDED_CATALOG ?? loadCatalog();
 
+const JSON_TYPES = new Set(['string', 'number', 'integer', 'boolean', 'object', 'array', 'null']);
+
 /** "number — what it is" → JSON schema. Types: string, number, integer, boolean, object, any, T[], or a|b|c. */
 export function paramSchema(spec) {
   const [type, ...rest] = String(spec).split(' — ');
   const description = rest.join(' — ') || undefined;
-  const t = type.trim();
+  let t = type.trim();
   let s;
-  if (t.endsWith('[]')) s = { type: 'array', items: paramSchema(t.slice(0, -2)) };
-  else if (t.includes('|')) {
+  if (t.endsWith('[]')) {
+    t = t.slice(0, -2);
+    if (t.startsWith('(') && t.endsWith(')')) t = t.slice(1, -1);
+    s = { type: 'array', items: paramSchema(t) };
+  } else if (t.includes('|')) {
     const vals = t.split('|');
-    s = vals.every((v) => /^-?\d+(\.\d+)?$/.test(v)) ? { type: 'number', enum: vals.map(Number) } : { type: 'string', enum: vals };
+    // "string|object" is a choice of JSON types; "ortho|45|any" a choice of values
+    if (vals.every((v) => JSON_TYPES.has(v))) s = { type: vals };
+    else s = vals.every((v) => /^-?\d+(\.\d+)?$/.test(v)) ? { type: 'number', enum: vals.map(Number) } : { type: 'string', enum: vals };
   } else if (t === 'any') s = {};
   else s = { type: t };
   if (description) s.description = description;
@@ -150,23 +172,26 @@ function wsFrame(data, opcode = 1) {
   return Buffer.concat([head, payload]);
 }
 
-/** Wraps an upgraded socket: onMessage(text), onClose(); returns { send, close, ping }. */
-function wsConnection(socket, onMessage, onClose) {
+/** Wraps an upgraded socket: onMessage(text), onClose(); returns { send, close, ping }. `head` is data that came with the upgrade request. */
+function wsConnection(socket, onMessage, onClose, head) {
   let buf = Buffer.alloc(0);
   let parts = [];
+  let partsSize = 0;
   let closed = false;
   const close = () => {
     if (closed) return;
     closed = true;
+    // send the close frame (and anything queued before it, like a standby notice), then let go
     try {
       socket.end(wsFrame(Buffer.alloc(0), 8));
     } catch {
       /* gone */
     }
-    socket.destroy();
+    setTimeout(() => socket.destroy(), 200).unref?.();
     onClose();
   };
-  socket.on('data', (chunk) => {
+  const onData = (chunk) => {
+    if (closed) return;
     buf = Buffer.concat([buf, chunk]);
     for (;;) {
       if (buf.length < 2) return;
@@ -198,15 +223,22 @@ function wsConnection(socket, onMessage, onClose) {
       }
       if (op === 10) continue;
       if (op === 1 || op === 2 || op === 0) {
+        // a message split into many frames counts as a whole against the limit
+        partsSize += data.length;
+        if (partsSize > MAX_BODY) return close();
         parts.push(data);
         if (fin) {
           const text = Buffer.concat(parts).toString('utf8');
           parts = [];
+          partsSize = 0;
           onMessage(text);
         }
       }
     }
-  });
+  };
+  socket.on('data', onData);
+  // bytes that arrived with the upgrade request (a client may send its first frame right away)
+  if (head?.length) queueMicrotask(() => onData(Buffer.from(head)));
   socket.on('close', () => {
     if (!closed) {
       closed = true;
@@ -252,6 +284,8 @@ class Bridge {
     this.sse = new Set();
     this.local = 0;
     this.waiters = [];
+    /** HTTP clients' own names for their calls (cancelKey) → bridge call id. */
+    this.keys = new Map();
     this.token = ensureToken();
   }
 
@@ -410,7 +444,7 @@ class Bridge {
   listen() {
     const server = createServer((req, res) => this.http(req, res));
     this.server = server;
-    server.on('upgrade', (req, socket) => this.upgrade(req, socket));
+    server.on('upgrade', (req, socket, head) => this.upgrade(req, socket, head));
     setInterval(() => this.app?.ping(), 25000).unref();
     return new Promise((resolve, reject) => {
       server.once('error', reject);
@@ -422,7 +456,7 @@ class Bridge {
     });
   }
 
-  upgrade(req, socket) {
+  upgrade(req, socket, head) {
     const url = new URL(req.url, 'http://x');
     const origin = req.headers.origin;
     // Browsers and the desktop webview always send Origin on a WebSocket; a
@@ -445,6 +479,7 @@ class Bridge {
       socket,
       (text) => this.onAppMessage(text),
       () => this.detachApp(conn),
+      head,
     );
     this.attachApp(conn);
   }
@@ -496,24 +531,56 @@ class Bridge {
       setTimeout(() => this.shutdown(), 30).unref();
       return;
     }
-    if (url.pathname === '/rpc' && req.method === 'POST') {
+    const readBody = async () => {
       let size = 0;
       const chunks = [];
       for await (const c of req) {
         size += c.length;
-        if (size > MAX_BODY) return json(413, { error: { code: 'too_large', message: 'request too large' } });
+        if (size > MAX_BODY) {
+          json(413, { error: { code: 'too_large', message: 'request too large' } });
+          return undefined;
+        }
         chunks.push(c);
       }
-      let body;
       try {
-        body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+        return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
       } catch {
-        return json(400, { error: { code: 'bad_json', message: 'body must be JSON {method, params}' } });
+        json(400, { error: { code: 'bad_json', message: 'body must be JSON' } });
+        return undefined;
       }
-      if (typeof body.method !== 'string') return json(400, { error: { code: 'bad_request', message: 'method is required' } });
-      return json(200, await this.call(body.method, body.params ?? {}));
+    };
+    if (url.pathname === '/cancel' && req.method === 'POST') {
+      const body = await readBody();
+      if (body === undefined) return;
+      const id = this.keys.get(String(body?.cancelKey ?? ''));
+      return json(200, { cancelled: id !== undefined && this.cancel(id) });
     }
-    json(404, { error: { code: 'not_found', message: 'routes: GET /health, GET /methods, POST /rpc, GET /events' } });
+    if (url.pathname === '/rpc' && req.method === 'POST') {
+      const body = await readBody();
+      if (body === undefined) return;
+      if (typeof body?.method !== 'string') return json(400, { error: { code: 'bad_request', message: 'method is required' } });
+      const key = typeof body.cancelKey === 'string' && body.cancelKey ? body.cancelKey.slice(0, 100) : null;
+      let callId = null;
+      // the client hung up before the answer: the call is cancelled (skipped if it hasn't started, a question is taken down)
+      const onGone = () => {
+        if (!res.writableFinished && callId !== null) this.cancel(callId);
+      };
+      res.on('close', onGone);
+      try {
+        const out = await this.call(body.method, body.params ?? {}, {
+          onCallId: (id) => {
+            callId = id;
+            if (key) this.keys.set(key, id);
+          },
+        });
+        if (!res.destroyed) json(200, out);
+      } finally {
+        res.off('close', onGone);
+        if (key && this.keys.get(key) === callId) this.keys.delete(key);
+      }
+      return;
+    }
+    json(404, { error: { code: 'not_found', message: 'routes: GET /health, GET /methods, POST /rpc, POST /cancel, GET /events' } });
   }
 }
 
@@ -551,20 +618,42 @@ async function connectBridge() {
   const liveCat = await fetch(`${base}/methods`).then((r) => r.json()).catch(() => null);
   if (liveCat && Array.isArray(liveCat.methods) && liveCat.methods.length) catalog = liveCat;
   log(`using the bridge already running on ${base}`);
-  const call = async (method, params, opts) => {
-    try {
-      const r = await fetch(`${base}/rpc`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
-        body: JSON.stringify({ method, params }),
-        signal: opts?.signal,
-      });
-      return await r.json();
-    } catch (e) {
-      if (e?.name === 'AbortError') return { error: { code: 'cancelled', message: 'Call was cancelled by the client.' } };
-      return { error: { code: 'bridge_gone', message: `The bridge stopped: ${e.message}` } };
-    }
-  };
+  // node:http, not fetch: fetch (undici) gives up on a response after 300 s, and a question to the user may wait 10 minutes
+  const call = (method, params, opts) =>
+    new Promise((resolve) => {
+      if (opts?.signal?.aborted) return resolve({ error: { code: 'cancelled', message: 'Call was cancelled by the client.' } });
+      const body = Buffer.from(JSON.stringify({ method, params }));
+      let done = false;
+      const finish = (v) => {
+        if (done) return;
+        done = true;
+        opts?.signal?.removeEventListener('abort', onAbort);
+        resolve(v);
+      };
+      const req = httpRequest(
+        { host: HOST, port: PORT, path: '/rpc', method: 'POST', headers: { 'content-type': 'application/json', 'content-length': body.length, authorization: `Bearer ${token}` } },
+        (res) => {
+          const chunks = [];
+          res.on('data', (c) => chunks.push(c));
+          res.on('end', () => {
+            try {
+              finish(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+            } catch {
+              finish({ error: { code: 'bridge_gone', message: `The bridge answered ${res.statusCode} without JSON` } });
+            }
+          });
+          res.on('error', (e) => finish({ error: { code: 'bridge_gone', message: `The bridge stopped: ${e.message}` } }));
+        },
+      );
+      // hanging up makes the bridge cancel the call
+      const onAbort = () => {
+        req.destroy();
+        finish({ error: { code: 'cancelled', message: 'Call was cancelled by the client.' } });
+      };
+      opts?.signal?.addEventListener('abort', onAbort, { once: true });
+      req.on('error', (e) => finish({ error: { code: 'bridge_gone', message: `The bridge stopped: ${e.message}` } }));
+      req.end(body);
+    });
   const events = async (fn, signal) => {
     while (!signal?.aborted) {
       try {
@@ -695,7 +784,19 @@ async function runMcp() {
   };
   register(bridge);
   const inflight = new Map(); // mcpRequestId -> { cancel: () => void }
-  // the process that ran the bridge may go away: take it over and try again
+  /** Every request still being answered (stdin may close before they are). */
+  let running = 0;
+  let closing = false;
+  const settle = () => {
+    if (closing && running === 0) {
+      eventsAbort.abort();
+      // let the last replies reach stdout before leaving
+      process.stdout.write('', () => process.exit(0));
+    }
+  };
+  /** Reads that can run again without harm (never an edit or a session change). */
+  const safeToRetry = (m) => m === 'bridge.status' || (!SIDE_EFFECT_METHODS.has(m) && catalog.methods.some((x) => x.name === m && !x.mutates));
+  // the process that ran the bridge may go away: take it over (and, for a plain read, try again)
   const call = async (m, p, reqId) => {
     const ac = new AbortController();
     let bridgeCallId = null;
@@ -711,9 +812,17 @@ async function runMcp() {
       const opts = { signal: ac.signal, onCallId: (cid) => (bridgeCallId = cid) };
       const res = await bridge.call(m, p, opts);
       if (res.error?.code !== 'bridge_gone' || ac.signal.aborted) return res;
-      bridge = await connectBridge();
-      register(bridge);
+      try {
+        bridge = await connectBridge();
+        register(bridge);
+      } catch (e) {
+        return { error: { code: 'bridge_gone', message: `The bridge stopped and could not be restarted: ${e.message}` } };
+      }
       bridgeCallId = null;
+      // an edit may have gone through before the bridge went away: running it again could do it twice
+      if (!safeToRetry(m)) {
+        return { error: { code: 'bridge_gone', message: `The bridge went away while ${m} was running; it may or may not have taken effect. A new bridge is up: check the circuit (doc.summary / doc.inspect) before retrying.` } };
+      }
       return await bridge.call(m, p, opts);
     } finally {
       if (reqId !== undefined) inflight.delete(reqId);
@@ -726,7 +835,7 @@ async function runMcp() {
     return hit?.name;
   };
   const rl = createInterface({ input: process.stdin });
-  rl.on('line', async (line) => {
+  const handle = async (line) => {
     if (!line.trim()) return;
     let msg;
     try {
@@ -781,10 +890,28 @@ async function runMcp() {
       default:
         if (id !== undefined) fail(-32601, `Method not found: ${method}`);
     }
+  };
+  rl.on('line', (line) => {
+    running++;
+    handle(line)
+      .catch((e) => {
+        log(`request failed: ${e?.stack ?? e}`);
+        try {
+          const id = JSON.parse(line)?.id;
+          if (id !== undefined) out({ jsonrpc: '2.0', id, error: { code: -32603, message: `Internal error: ${e?.message ?? e}` } });
+        } catch {
+          /* the line was not JSON: already answered */
+        }
+      })
+      .finally(() => {
+        running--;
+        settle();
+      });
   });
+  // the client closed stdin: answer what is still running, then leave
   rl.on('close', () => {
-    eventsAbort.abort();
-    process.exit(0);
+    closing = true;
+    settle();
   });
 }
 
@@ -793,7 +920,7 @@ async function runMcp() {
 /* ------------------------------------------------------------------ */
 
 async function main() {
-  const [cmd = 'serve', ...rest] = process.argv.slice(2).filter((a, i, all) => a !== '--port' && all[i - 1] !== '--port');
+  const [cmd = 'serve', ...rest] = process.argv.slice(2).filter((a, i, all) => a !== '--port' && !a.startsWith('--port=') && all[i - 1] !== '--port');
   switch (cmd) {
     case 'serve': {
       const b = new Bridge();

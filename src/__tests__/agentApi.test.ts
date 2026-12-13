@@ -270,3 +270,132 @@ describe('agent vision and presence', () => {
     expect(A().flash?.wires).toContain(w.id);
   });
 });
+
+describe('agent api upgrades', () => {
+  it('reads "R1.2" pin shorthand in wires.connect, nets.of and wires.unsolder', async () => {
+    await call('components.place', { symbol: 'resistor', x: 100, y: 100 });
+    await call('components.place', { symbol: 'resistor', x: 260, y: 100 });
+    const w = await call<{ id: string }>('wires.connect', { from: 'R1.2', to: 'r2.1' });
+    expect(S().doc.items[w.id]?.type).toBe('wire');
+    const net = await call<{ pins: string[] }>('nets.of', { pin: 'R2.1' });
+    expect(net.pins.sort()).toEqual(['R1.2', 'R2.1']);
+    await call('wires.unsolder', { pin: 'R1.2' });
+    const after = await call<{ pins: string[] } | null>('nets.of', { pin: 'R1.2' });
+    expect(after?.pins ?? ['R1.2']).not.toContain('R2.1');
+    expect((await runCall('wires.connect', { from: 'R1', to: 'R2.1' })).error?.code).toBe('bad_params');
+  });
+
+  it('suggests near refs and symbols on a typo', async () => {
+    await call('components.place', { symbol: 'resistor', x: 0, y: 0 });
+    const r = await runCall('items.get', { ids: ['R11'] });
+    expect(r.error?.message).toMatch(/did you mean R1/);
+    const s = await runCall('components.place', { symbol: 'resistr', x: 0, y: 0 });
+    expect(s.error?.message).toMatch(/did you mean resistor/);
+  });
+
+  it('places a part beside another, clear of it', async () => {
+    const a = await call<{ id: string }>('components.place', { symbol: 'resistor', x: 100, y: 100 });
+    const b = await call<{ id: string; x: number; y: number }>('components.place', { symbol: 'capacitor', beside: { of: 'R1', side: 'right' } });
+    const doc = S().doc;
+    const { itemBounds } = await import('../model/doc');
+    const ba = itemBounds(doc, doc.items[a.id])!;
+    const bb = itemBounds(doc, doc.items[b.id])!;
+    expect(bb.x).toBeGreaterThanOrEqual(ba.x + ba.w);
+    expect(b.x % 10).toBe(0);
+    expect(Math.abs(bb.y + bb.h / 2 - (ba.y + ba.h / 2))).toBeLessThanOrEqual(10);
+  });
+
+  it('wires a whole net with wires.net (n-1 wires, one net)', async () => {
+    await call('components.placeMany', {
+      parts: [
+        { symbol: 'resistor', x: 0, y: 0 },
+        { symbol: 'resistor', x: 200, y: 0 },
+        { symbol: 'resistor', x: 400, y: 0 },
+      ],
+    });
+    const r = await call<{ ids: string[] }>('wires.net', { pins: ['R1.2', 'R2.1', 'R3.1'], label: 'BUS' });
+    expect(r.ids.length).toBeGreaterThanOrEqual(1);
+    const net = await call<{ pins: string[] }>('nets.of', { pin: 'R3.1' });
+    expect(net.pins.sort()).toEqual(['R1.2', 'R2.1', 'R3.1']);
+    expect(A().log.filter((e) => e.method === 'wires.net')).toHaveLength(1);
+  });
+
+  it('returns rule-check health from a batch with includeHealth', async () => {
+    const res = await call<{ results: unknown[]; health: { errors: number; warnings: number; issues: unknown[] } }>('batch', {
+      includeHealth: true,
+      calls: [{ method: 'components.place', params: { symbol: 'resistor', x: 0, y: 0 } }],
+    });
+    expect(res.results).toHaveLength(1);
+    expect(typeof res.health.errors).toBe('number');
+    expect(Array.isArray(res.health.issues)).toBe(true);
+  });
+
+  it('refuses document-replacing calls and history inside a batch', async () => {
+    for (const method of ['doc.new', 'history.undo', 'history.redo']) {
+      const r = await runCall('batch', { calls: [{ method, params: {} }] });
+      expect(r.error?.message).toMatch(/batch/);
+    }
+  });
+
+  it('refuses doc.new and undo in View mode', async () => {
+    await call('components.place', { symbol: 'resistor', x: 0, y: 0 });
+    store.set({ viewMode: true });
+    expect((await runCall('doc.new')).error?.code).toBe('read_only');
+    expect((await runCall('history.undo')).error?.code).toBe('read_only');
+    store.set({ viewMode: false });
+  });
+
+  it('logs an undo and a redo once each', async () => {
+    await call('components.place', { symbol: 'resistor', x: 0, y: 0 });
+    setAgent({ log: [] });
+    await call('history.undo');
+    await call('history.redo');
+    const lines = A().log.filter((e) => e.method === 'history.undo' || e.method === 'history.redo');
+    expect(lines.map((e) => e.method)).toEqual(['history.undo', 'history.redo']);
+    expect(lines[0].text).toMatch(/^Undid: /);
+  });
+
+  it('rejects empty id lists where something is needed', async () => {
+    for (const [method, params] of [
+      ['items.moveTo', { ids: [], x: 0, y: 0 }],
+      ['items.duplicate', { ids: [] }],
+      ['session.pointAt', { ids: [] }],
+      ['symbols.fromItems', { ids: [], name: 'X' }],
+      ['wires.junction', { wires: [], x: 0, y: 0 }],
+    ] as const) {
+      const r = await runCall(method, params);
+      expect(r.error?.code, method).toBe('bad_params');
+    }
+  });
+
+  it('keeps a symbol out of the user library when its batch fails', async () => {
+    const before = Object.keys(S().userLibrary).length;
+    const r = await runCall('batch', {
+      calls: [
+        { method: 'symbols.create', params: { name: 'Box', w: 40, h: 40, draw: 'rect 0 0 40 40', ports: '' } },
+        { method: 'items.delete', params: { ids: ['nope'] } },
+      ],
+    });
+    expect(r.error).toBeTruthy();
+    expect(Object.keys(S().userLibrary).length).toBe(before);
+  });
+
+  it('measures a text shape in its own font size', async () => {
+    const small = await call<{ id: string }>('shapes.add', { kind: 'text', text: 'Hello world', x: 0, y: 0 });
+    const big = await call<{ id: string }>('shapes.add', { kind: 'text', text: 'Hello world', x: 0, y: 100, fontSize: 32 });
+    const doc = S().doc;
+    expect((doc.items[big.id] as { w: number }).w).toBeGreaterThan((doc.items[small.id] as { w: number }).w * 1.5);
+  });
+
+  it('notes a name change as an undo conflict', async () => {
+    const { conflicts } = await import('../agent/tx');
+    const doc = S().doc;
+    expect(conflicts(doc, { items: {}, groups: {}, symbols: {}, name: 'Other' })).toEqual(['name']);
+    expect(conflicts(doc, { items: {}, groups: {}, symbols: {}, name: doc.name })).toEqual([]);
+  });
+
+  it('turns "string|object" specs into JSON-type unions for MCP', () => {
+    expect(paramSchema('string|object — target')).toEqual({ type: ['string', 'object'], description: 'target' });
+    expect(paramSchema('(string|object)[]')).toEqual({ type: 'array', items: { type: ['string', 'object'] } });
+  });
+});

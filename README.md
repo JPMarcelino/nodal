@@ -37,14 +37,14 @@ The whole official KiCad symbol library (10.0.8) is built in, in the Library pan
 - The symbols are © the KiCad library contributors, CC-BY-SA 4.0; designs that use them are not affected (see `kicad/LICENSE.md` on the site). The library is rebuilt with `npx vite-node scripts/build-kicad-library.ts`.
 
 ### Symbol types (several drawings per part)
-Many parts can be drawn more than one way. A symbol with types shows a small **types badge** on its tile; **hover** it for a clean popup preview, and **click** it to open a type picker (e.g. N- and P-channel MOSFETs ship with **Type A · standard**, **Type B · source arrow** and **Type C · simplified/gate-bubble**, and diodes, capacitors and inductors have alternates too). The same preview appears on hover in the command palette, and the type travels with the part.
+Many parts can be drawn more than one way. A symbol with types shows a small **types badge** on its tile; **hover** it for a clean popup preview, and **click** it to open a type picker. N- and P-channel MOSFETs default to the clean **simple-arrow** drawing (**Type A · standard**), with **Type B · source arrow** (3-pin) and **Type C · classic substrate arrow** as alternates; diodes, capacitors and inductors have alternates too. The same preview appears on hover in the command palette, and the type travels with the part.
 
 ### Making your own symbols
 Open the symbol editor with **Ctrl+Shift+N**, the **+ New** button, or **Customise symbol** on any part. It opens the symbol as a page on the canvas itself, so every drawing tool, the parts library, wires, text, ink and the side panels work on it as on a circuit, with its own undo history; **Save** or **Back** returns to the circuit (which autosave and live sessions keep using meanwhile):
 - **Draw:** lines, polylines/polygons, rectangles, circles and text on a grid; parts placed on the page are drawn into the symbol
-- **Pins:** the *Add pins* tool (**N**) places numbered pin markers that snap onto lead ends; drag to move them, double-click to rename
+- **Pins:** the *Add pins* tool (**N**) places numbered pin markers; drop one near a lead end and it snaps exactly onto it, and wires glued to a pin reach its centre. Drag to move them, double-click to rename.
 - **Style:** line colour, fill colour, line width (presets or any value) and solid or dashed lines, for the selected shapes or for new ones. Leave a colour empty to follow the theme.
-- **Nothing gets lost:** closing with unsaved changes (Esc, ×, or clicking outside) asks whether to save, and your unsaved work is kept, so it can be restored the next time the editor opens.
+- **Nothing gets lost:** **Save** validates the drawing and builds the symbol while the page is still open — an error leaves the editor and your draft untouched. Closing with unsaved changes (Esc, ×, or clicking outside) asks whether to save, and the draft is restored the next time the editor opens.
 - **Chip / IC builder:** type the pin names for each side and the box, leads, labels and pin numbers are generated
 - **Import SVG:** paste or load an SVG; it is converted and scaled to fit
 - **Code:** a short text format, for precise edits
@@ -69,7 +69,7 @@ You can also share without a live session. Open **File → Share & collaborate�
 - **Share any part of a circuit as a reusable template** — select it and send it; the template carries its parts, wiring and custom symbols, and lands correctly on another machine.
 
 ### Wiring
-- Drag from any pin to draw a wire, or press **W** and click to add bends. Wires stay orthogonal; press **Space** to flip the elbow and **Backspace** to remove the last bend.
+- In the **Select** tool, pressing a pin moves its part; **Alt-drag** from a pin draws a wire. Press **W** to draw wires click-to-click or drag, with bends. Wires stay orthogonal; press **Space** to flip the elbow and **Backspace** to remove the last bend.
 - **Quick add (chain parts):** with one part selected, **Ctrl+Shift+←/→/↑/↓** places a copy of it (same value, fields and style; next reference designator) a short wire away in that direction, wired from the pin facing that way (turned if needed so a pin faces back, e.g. a resistor chained downward stands up), skipping occupied spots. The copy is selected, so pressing again builds a chain; one undo removes the part and its wire.
 - **If it touches, it's connected, unless it hops** (as in Cadence and KiCad). A wire end, a pin or a junction dot connects to whatever it lands on: another wire's end, a bend or the middle of a wire, a pin or a dot. Two wires crossing are the only things that touch without connecting, and they are drawn with a hop. Wires stay separate pieces; touching only puts them on the same net, which the Nets panel, net highlighting, wire names, the ERC and every netlist export all use.
 - Ending a wire on another wire creates a **junction** automatically, and so does any touch left by an edit (moving, pasting, importing), so the dot is drawn and the wires follow when a part or junction is dragged. **Alt-drag** on a wire starts a branch from it.
@@ -82,7 +82,7 @@ You can also share without a live session. Open **File → Share & collaborate�
 - To reshape a selected wire, drag one of its segments. To reconnect it, drag an end handle. To **move it whole, keeping its shape**, drag anywhere else inside its selection box: wires moved on their own let go of the pins they leave, and ends set down exactly on a pin, junction or wire end connect there.
 - **Wire style is fully customisable**, both per wire and as the document default: colour, thickness, sharp or rounded corners (with a radius), and solid/dashed/dotted lines. "Use for new wires" turns the current style into a brush, and "Apply style to whole net" restyles a net in one click.
 - **Wire tool settings:** with the wire tool in hand and nothing selected, the side panel shows the style the next wires get (start from the circuit's default; *Use the default* goes back to it). Turn on **Match the wire I start from** to have a wire started on another wire, its end or junction, or a pin it is on take that wire's colour, width, corners and line style (off by default).
-- Wire labels (net names): **drag a label along its wire, onto any other wire of the same net, and to either side** (above, below, left, right), set its side and position in the inspector, or hide it while it still names the net. Wires with the same label are connected. Net-label, port and rail symbols can hide their name too, and their name can be dragged. Ctrl+Alt+D (or Insert) duplicates the selected labels one row down with the next number: D0 → D1.
+- Wire labels (net names): **drag a label along its wire, onto any other wire of the same net, and to either side** (above, below, left, right), set its side and position in the inspector, or hide it while it still names the net. **Double-click a wire label to edit it** in place. Wires with the same label are connected. Net-label, port and rail symbols can hide their name too, and their name can be dragged. Ctrl+Alt+D (or Insert) duplicates the selected labels one row down with the next number: D0 → D1.
 - Net highlighting (**N**), and a list of the pins on each net
 - Unconnected pins are marked, so dangling connections are easy to spot
 
@@ -145,6 +145,7 @@ Write `$…$` for inline maths or `$$…$$` for display maths in free text, zone
 - Copy/paste between windows (the clipboard holds JSON); **Ctrl+V pastes under the mouse pointer**, **Ctrl+Shift+V** pastes next to the original; duplicate
 - Automatic reference designators (R1, C2…), plus a renumber command
 - Box select: drag right to select items fully inside, drag left to select anything touched
+- **Right-click inside a multi-selection's bounding box** keeps the selection and opens its menu (group, align, copy, delete…)
 
 ### Files and export
 - Native open/save dialogs on desktop (`.nodal` files), with autosave and restore
@@ -161,14 +162,25 @@ Write `$…$` for inline maths or `$$…$$` for display maths in free text, zone
 - Named versions are kept forever; automatic ones thin out over time (recent ones, then one per hour, then one per day for a month).
 
 ### AI agents
-- **Agent-first MCP server, no browser needed:** `nodal-mcp.mjs` is one ~400 KB file (Node ≥ 18, no npm packages) that runs Nodal's real circuit engine headless — symbol library and DSL, routing around parts, junctions, nets, rule check, SVG/SPICE/KiCad/BOM/DXF export, undo — behind 11 lean tools (`circuit_build` places and wires a whole schematic in one atomic call). It also serves a tiny live **review window** on `127.0.0.1` where you watch the agent's circuit update, hover pins and nets, sketch on it, pin notes, and press *Send to Agent* or *Approve*; the agent gets your markup grounded to parts, pins and nets. One line installs it ([details](src/mcp/README.md)):
+Two agent workflows, with **different MCP server names**, so you can install both without one overwriting the other.
+
+| | **Standalone headless — `nodal`** | **Live editor bridge — `nodal-editor`** |
+| --- | --- | --- |
+| What runs | `nodal-mcp.mjs`: one ~440 KB file (Node ≥ 18, no npm packages), no app or browser needed | `nodal-agent.mjs`: a local bridge that drives a Nodal window you have open |
+| Best for | Claude Code, Codex, Cursor, Claude Desktop and other MCP clients that just need a circuit built and checked | Watching and steering an agent inside the full editor, with KiCad symbols and every drawing tool |
+| Tools | 11 lean tools; `circuit_build` places and wires a whole schematic in one atomic call | 109 methods + `bridge_status` = **110 MCP tools** |
+| Seeing it | `circuit_view` with `grid` / `annotate` vision overlays, plus a live browser **review window** | The real canvas, `doc.inspect`, and `doc.screenshot` with `viewport` / `grid` / `annotate` |
+| Install | `claude mcp add nodal …` | `claude mcp add nodal-editor …` |
+
+- **Standalone headless (`nodal`) — the best default for Claude Code / Codex / Cursor / Claude Desktop.** One ~440 KB file (Node ≥ 18, no npm packages) runs Nodal's real circuit engine headless — symbol library and DSL, routing around parts, junctions, nets, rule check, SVG/SPICE/KiCad/BOM/DXF export, undo — behind 11 lean tools. `circuit_build` is a single atomic call with `pin_at` and `beside` placement, `rail` tying pins to supplies, `duplicate`, `group`/`ungroup`, `dry_run`, and a health delta `{fixed, introduced}`. `circuit_view` adds `grid` and `annotate` vision overlays (coordinate rulers, pin labels, ref/coord tags, ERC circles). It also serves a live browser **review window** on `127.0.0.1`: watch the circuit update, use the interactive **ERC · N** popover and click an issue to zoom to it, hover pins for their net, click a pin or wire to highlight its whole net, see live change pulsing (green added, blue modified), double-click pinned notes to edit and drag their pins, undo/redo your markup (including erased and cleared marks), and download the circuit as `.nodal` or SVG in one click. One line installs it ([details](src/mcp/README.md)):
   ```bash
   mkdir -p ~/.nodal && curl -fsSLo ~/.nodal/nodal-mcp.mjs https://jpmarcelino.github.io/nodal/nodal-mcp.mjs && claude mcp add nodal -- node ~/.nodal/nodal-mcp.mjs
   ```
-- **Let an AI agent draw for you:** *File → AI agent link* connects Nodal to the agent bridge ([`agent-bridge/`](agent-bridge/README.md)). Through it, Claude Code and other MCP clients — or any program, over HTTP or the command line — can do everything Nodal does: place and wire parts, draw shapes and notes, make symbols, manage pages, run the rule check, read nets, export and take screenshots. About 100 methods in all.
+- **Live editor bridge (`nodal-editor`) — the best choice when you want the agent working inside the full open Nodal editor.** *File → AI agent link* connects it to the app. Through it, Claude Code and other MCP clients — or any program, over HTTP or the command line — can do everything Nodal does: place and wire parts, draw shapes and notes, make symbols, manage pages, run the rule check, read nets, export and take screenshots. There are 109 methods plus the `bridge_status` tool = 110 MCP tools, including KiCad symbols, full live visual canvas editing, `doc.inspect` layout diagnostics, `doc.screenshot` with `viewport` / `grid` / `annotate`, `wires.net`, `"R1.2"` pin shorthand, `beside` placement, and `batch` with `includeHealth` ([details](agent-bridge/README.md)).
   ```bash
-  claude mcp add nodal -- node /path/to/nodal/agent-bridge/nodal-agent.mjs mcp
+  claude mcp add nodal-editor -- node /path/to/nodal/agent-bridge/nodal-agent.mjs mcp
   ```
+- **Agent Panel:** drag the HUD anywhere on the canvas (double-click its header to reset it). It shows live status, progress and the active call, with **Undo** / **Redo** step buttons and **Force undo** when the agent and your own changes conflict. **Jump to agent** follows its cursor, the spontaneous *Send a note to the agent* box passes feedback without stopping it, and one-click copy buttons give you the setup commands. A lock badge shows when *Protect: Everything* makes the circuit read-only for you, and the agent's cursor fades out cleanly after `session.done`.
 - **No setup beyond Node.js:** the agent panel links to the bridge as a single file (`nodal-agent.mjs`, served by the app itself) and shows the commands to run it. *Copy setup for your AI agent* copies instructions that ChatGPT/Codex, Claude or any agent with a shell can follow to download the bridge, start it and connect.
 - **You see what it does:** the agent has its own cursor with its name and messages. Each change is briefly outlined. The agent panel shows its goal, progress and every step as it happens; click a step to select what it touched. With *Follow* on, your view keeps the agent's drawing in frame.
 - **It works on its own:** the agent never uses your selection, tool, page or view, and its edits stay off your undo history (it has its own undo). You can keep working, even on another page.
@@ -243,7 +255,8 @@ Press **?** in the app for the full list. You can rebind any shortcut in Setting
 | Place resistor / capacitor | `Shift+R` / `Shift+C` | Place ground / supply / net label | `Shift+G` / `Shift+V` / `Shift+L` |
 | Place last used part | `P` | Search library | `/` |
 | Tool lock (keep placing) | `Shift+Q` | Quick add a wired copy of the part | `Ctrl+Shift+←/→/↑/↓` |
-| Zoom in / out / fit / 100% | `=` / `-` / `F` / `Ctrl+0` | Zoom to selection | `Shift+2` |
+| Zoom in | `=` / `+` / `Ctrl+=` / `Ctrl++` | Zoom out | `-` / `Ctrl+-` |
+| Zoom to fit / 100% | `F` (or `Shift+1`) / `Ctrl+0` | Zoom to selection | `Shift+2` |
 | Grid / Snap | `G` / `Ctrl+'` | Grid size finer / coarser | `[` / `]` |
 | Minimap | `Alt+M` | | |
 | Bring to front / send to back | `Ctrl+Shift+]` / `Ctrl+Shift+[` | Bring forward / back | `Ctrl+]` / `Ctrl+[` |
@@ -263,6 +276,7 @@ npm test           # unit tests (geometry, junctions, symbol grid checks)
 npm run tauri dev  # desktop app (needs Rust + the Tauri system dependencies)
 npm run agent      # the AI agent bridge (see agent-bridge/README.md)
 npm run build:mcp  # the standalone agent-first MCP server -> dist-mcp/nodal-mcp.mjs (see src/mcp/README.md)
+npm run mcp        # build and run that standalone server
 ```
 
 ```bash

@@ -11,7 +11,9 @@ import {
   Plug,
   Power,
   Radio,
+  Redo2,
   RefreshCw,
+  Send,
   Square,
   Trash2,
   Undo2,
@@ -21,7 +23,7 @@ import { docPages, resolvePage } from '../model/pages';
 import { goToItems, select, setPage, sharedDoc, toast, useStore } from '../store/store';
 import { revealItems } from '../store/actions';
 import { answerQuestion } from './api';
-import { pauseAgentLink, reconnectAgentLink, releaseAgent, setAgentLink, stopAgentBridge, takeOverAgentLink } from './link';
+import { pauseAgentLink, reconnectAgentLink, releaseAgent, sendUserNote, setAgentLink, stopAgentBridge, takeOverAgentLink } from './link';
 import { clearAgentLog, DEFAULT_AGENT_URL, setAgent, useAgent, type AgentLogEntry, type GuardMode } from './state';
 import { jumpToAgent, runCall } from './run';
 import { agentSetupPrompt, bridgeFileUrl, setupSteps } from './setup';
@@ -32,6 +34,25 @@ const GUARDS: { value: GuardMode; label: string; title: string }[] = [
   { value: 'items', label: 'Its work', title: 'While the agent works, you can’t change what it made or changed' },
   { value: 'all', label: 'Everything', title: 'While the agent works, the circuit is read-only for you' },
 ];
+
+/** Copies text, with a toast either way. */
+const copy = (text: string, done = 'Copied') =>
+  void navigator.clipboard
+    .writeText(text)
+    .then(() => toast(done, 'success'))
+    .catch(() => toast('Couldn’t copy to the clipboard', 'error'));
+
+/** A command line with a copy button. */
+function Snippet({ text }: { text: string }) {
+  return (
+    <span className="agent-snippet">
+      <code>{text}</code>
+      <button type="button" className="agent-icon" title="Copy" aria-label="Copy command" onClick={() => copy(text, 'Copied the command')}>
+        <Copy size={11} />
+      </button>
+    </span>
+  );
+}
 
 const time = (t: number) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
@@ -60,11 +81,36 @@ export function AgentPanel() {
   const [editsOnly, setEditsOnly] = useState(false);
   const [showBridge, setShowBridge] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const [note, setNote] = useState('');
+  /** The last undo ran into someone else's later change: offer to undo anyway. */
+  const [undoClash, setUndoClash] = useState<string | null>(null);
+  const [, tick] = useState(0);
   const dragRef = useRef<{ id: number; startX: number; startY: number; origX: number; origY: number } | null>(null);
+  /** A reconnect the user asked for: say so once it really is connected. */
+  const reconnecting = useRef(false);
 
   useEffect(() => {
     setUrl(a.url);
   }, [a.url]);
+
+  useEffect(() => {
+    if (a.connected && reconnecting.current) {
+      reconnecting.current = false;
+      toast('Reconnected to the agent bridge', 'success');
+    }
+  }, [a.connected]);
+
+  // the "follow paused" hint goes away by itself when the pause runs out
+  useEffect(() => {
+    const left = a.followPausedUntil - Date.now();
+    if (left <= 0) return;
+    const id = setTimeout(() => tick((n) => n + 1), left + 30);
+    return () => clearTimeout(id);
+  }, [a.followPausedUntil]);
+
+  useEffect(() => {
+    if (!a.steps) setUndoClash(null);
+  }, [a.steps]);
 
   const visibleLog = editsOnly ? a.log.filter((e) => e.kind !== 'call' || !!e.ids?.length) : a.log;
 
@@ -73,24 +119,33 @@ export function AgentPanel() {
     if (el) el.scrollTop = el.scrollHeight;
   }, [visibleLog.length, a.collapsed]);
 
-  // Keep a custom dragged position clamped inside the stage on window resize
+  // Keep a custom dragged position inside the stage: on mount (a position saved on a bigger window), and whenever the stage or the panel changes size
+  const shown = a.enabled || a.status !== 'idle';
   useEffect(() => {
-    if (!a.panelPos) return;
+    const panel = panelRef.current;
+    const stage = panel?.parentElement;
+    if (!panel || !stage) return;
     const clamp = () => {
-      const panel = panelRef.current;
-      const stage = panel?.parentElement;
-      if (!panel || !stage || !a.panelPos) return;
+      const pos = useAgent.getState().panelPos;
+      if (!pos) return;
       const maxX = Math.max(8, stage.clientWidth - panel.offsetWidth - 8);
-      const maxY = Math.max(8, stage.clientHeight - panel.offsetHeight - 8);
-      const x = Math.min(maxX, Math.max(8, a.panelPos.x));
-      const y = Math.min(maxY, Math.max(8, a.panelPos.y));
-      if (x !== a.panelPos.x || y !== a.panelPos.y) setAgent({ panelPos: { x, y } });
+      const maxY = Math.max(8, stage.clientHeight - Math.min(panel.offsetHeight, 120) - 8);
+      const x = Math.min(maxX, Math.max(8, pos.x));
+      const y = Math.min(maxY, Math.max(8, pos.y));
+      if (x !== pos.x || y !== pos.y) setAgent({ panelPos: { x, y } });
     };
-    window.addEventListener('resize', clamp);
-    return () => window.removeEventListener('resize', clamp);
-  }, [a.panelPos]);
+    clamp();
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', clamp);
+      return () => window.removeEventListener('resize', clamp);
+    }
+    const ro = new ResizeObserver(clamp);
+    ro.observe(stage);
+    ro.observe(panel);
+    return () => ro.disconnect();
+  }, [shown]);
 
-  if (!a.enabled && a.status === 'idle') return null;
+  if (!shown) return null;
 
   const working = a.status === 'working';
   const state = a.paused
@@ -125,7 +180,42 @@ export function AgentPanel() {
     answerQuestion(text);
     setReply('');
   };
-  const undoStep = () => void runCall('history.undo');
+  const undoStep = (force = false) =>
+    void runCall('history.undo', force ? { force: true } : {}).then((r) => {
+      if (r.error?.code === 'conflict') {
+        setUndoClash(r.error.message);
+        toast('Someone changed that since — undo anyway from the agent panel', 'error');
+      } else {
+        setUndoClash(null);
+        if (r.error) toast(r.error.message, 'error');
+      }
+    });
+  const redoStep = () =>
+    void runCall('history.redo').then((r) => {
+      if (r.error) toast(r.error.message, 'error');
+    });
+  const reconnect = () => {
+    reconnecting.current = true;
+    reconnectAgentLink();
+    toast('Reconnecting to the agent bridge…', 'info');
+  };
+  const applyUrl = (force = false) => {
+    if (force || url !== a.url) {
+      reconnecting.current = true;
+      setAgentLink(true, url.trim() || DEFAULT_AGENT_URL);
+    }
+  };
+  const urlKeys = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') applyUrl(true);
+  };
+  const sendNote = () => {
+    if (!note.trim()) return;
+    const live = sendUserNote(note);
+    setNote('');
+    toast(live ? 'Note sent to the agent' : 'Noted — the agent sees it once the bridge is connected', live ? 'success' : 'info');
+  };
+  const hasCursor = !!a.cursor && a.status !== 'idle';
 
   const onHeadDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 || (e.target as HTMLElement).closest('button, input')) return;
@@ -197,15 +287,17 @@ export function AgentPanel() {
         <span className="agent-state" title={stateLabel}>
           {stateLabel}
         </span>
-        <button
-          className="agent-icon"
-          title="Reconnect to the agent bridge now"
-          aria-label="Reconnect to agent bridge"
-          onClick={() => {
-            reconnectAgentLink();
-            toast('Reconnecting to agent bridge…', 'info');
-          }}
-        >
+        {a.guard === 'all' && working && (
+          <span className="agent-lock-all" title="The circuit is read-only for you while the agent works (Protect: Everything)">
+            <Lock size={11} />
+          </span>
+        )}
+        {hasCursor && (
+          <button className="agent-icon" title={`Jump to where ${a.name} is working`} aria-label="Jump to the agent" onClick={jumpToAgent}>
+            <Crosshair size={13} />
+          </button>
+        )}
+        <button className="agent-icon" title="Reconnect to the agent bridge now" aria-label="Reconnect to agent bridge" onClick={reconnect}>
           <RefreshCw size={13} />
         </button>
         <button
@@ -256,37 +348,13 @@ export function AgentPanel() {
             <div className="agent-bridge-box">
               <label className="agent-url">
                 Bridge
-                <input
-                  value={url}
-                  onChange={(e) => setUrl(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && url !== a.url) setAgentLink(true, url || DEFAULT_AGENT_URL);
-                  }}
-                  onBlur={() => url !== a.url && setAgentLink(true, url || DEFAULT_AGENT_URL)}
-                  spellCheck={false}
-                />
+                <input value={url} onChange={(e) => setUrl(e.target.value)} onKeyDown={urlKeys} onBlur={() => applyUrl()} spellCheck={false} />
               </label>
               <div className="agent-bridge-actions">
-                <button
-                  className="agent-btn"
-                  title="Drop and re-establish the WebSocket link"
-                  onClick={() => {
-                    reconnectAgentLink();
-                    toast('Reconnected to bridge', 'info');
-                  }}
-                >
+                <button className="agent-btn" title="Drop and re-establish the WebSocket link" onClick={reconnect}>
                   <RefreshCw size={12} /> Reconnect
                 </button>
-                <button
-                  className="agent-btn"
-                  title="Copy setup & connection prompt for your AI agent"
-                  onClick={() =>
-                    void navigator.clipboard
-                      .writeText(agentSetupPrompt())
-                      .then(() => toast('Copied setup prompt', 'success'))
-                      .catch(() => toast('Couldn’t copy to clipboard', 'error'))
-                  }
-                >
+                <button className="agent-btn" title="Copy setup & connection prompt for your AI agent" onClick={() => copy(agentSetupPrompt(), 'Copied setup prompt')}>
                   <Copy size={12} /> Copy prompt
                 </button>
                 <button
@@ -307,7 +375,7 @@ export function AgentPanel() {
             <div className="agent-standby">
               <p>Agent link is stopped. Reconnect whenever you want an AI agent to work here again.</p>
               <div className="agent-bridge-actions">
-                <button className="agent-btn primary" onClick={reconnectAgentLink}>
+                <button className="agent-btn primary" onClick={reconnect}>
                   <Power size={13} /> Connect
                 </button>
               </div>
@@ -329,30 +397,28 @@ export function AgentPanel() {
                   <a href={bridgeFileUrl()} download="nodal-agent.mjs">
                     Download the bridge
                   </a>{' '}
-                  or: <code>{steps.download}</code>
+                  or: <Snippet text={steps.download} />
                 </li>
                 <li>
-                  Run it and leave it running: <code>{steps.runForeground}</code>
+                  Run it and leave it running: <Snippet text={steps.runForeground} />
                 </li>
                 <li>
-                  Your agent calls it from the command line, over HTTP, or as an MCP server: <code>{steps.mcp}</code>
+                  Your agent calls it from the command line, over HTTP, or as an MCP server: <Snippet text={steps.mcp} />
                 </li>
               </ol>
+              <p className="agent-note">
+                Agent working without this app open? The standalone <code>nodal-mcp.mjs</code> MCP server draws circuits on its own, with a live review window for you.
+              </p>
               <button
                 className="agent-btn primary agent-copy"
                 title="Instructions an AI agent (ChatGPT, Codex, Claude…) can follow to download the bridge, start it and connect"
-                onClick={() =>
-                  void navigator.clipboard
-                    .writeText(agentSetupPrompt())
-                    .then(() => toast('Copied — paste it to your AI agent', 'success'))
-                    .catch(() => toast('Couldn’t copy to the clipboard', 'error'))
-                }
+                onClick={() => copy(agentSetupPrompt(), 'Copied — paste it to your AI agent')}
               >
                 <Copy size={13} /> Copy setup for your AI agent
               </button>
               <label className="agent-url">
                 Bridge
-                <input value={url} onChange={(e) => setUrl(e.target.value)} onBlur={() => url !== a.url && setAgentLink(true, url || DEFAULT_AGENT_URL)} spellCheck={false} />
+                <input value={url} onChange={(e) => setUrl(e.target.value)} onKeyDown={urlKeys} onBlur={() => applyUrl()} spellCheck={false} title="Enter to connect" />
               </label>
               {a.linkError && <p className="agent-error">{a.linkError} — retrying…</p>}
             </div>
@@ -440,6 +506,33 @@ export function AgentPanel() {
               </div>
             ))}
           </div>
+          {a.connected && (
+            <form
+              className="agent-reply agent-note-box"
+              onSubmit={(e) => {
+                e.preventDefault();
+                sendNote();
+              }}
+            >
+              <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Send a note to the agent…" onKeyDown={(e) => e.stopPropagation()} maxLength={2000} />
+              <button type="submit" disabled={!note.trim()} title="The agent sees it on its event feed">
+                <Send size={12} />
+              </button>
+            </form>
+          )}
+          {undoClash && (
+            <div className="agent-clash">
+              <span>{undoClash}</span>
+              <div className="agent-bridge-actions">
+                <button className="agent-btn danger" onClick={() => undoStep(true)}>
+                  <Undo2 size={12} /> Force undo
+                </button>
+                <button className="agent-btn" onClick={() => setUndoClash(null)}>
+                  Keep
+                </button>
+              </div>
+            </div>
+          )}
           <div className="agent-controls">
             <div className="agent-guard" title="Keeps your own edits off the agent’s drawing until it is done">
               <Lock size={12} />
@@ -456,8 +549,11 @@ export function AgentPanel() {
               <label className="agent-check" title="Your view follows the agent’s edits (pauses while you move the view yourself)">
                 <input type="checkbox" checked={a.follow} onChange={(e) => setAgent({ follow: e.target.checked })} /> Follow
               </label>
-              <button className="agent-btn" disabled={!a.steps} title="Undo the agent’s last step" onClick={undoStep}>
-                <Undo2 size={13} /> Undo step
+              <button className="agent-btn" disabled={!a.steps} title="Undo the agent’s last step" onClick={() => undoStep()}>
+                <Undo2 size={13} /> Undo
+              </button>
+              <button className="agent-btn" disabled={!a.redoable} title="Redo the agent’s step you undid" onClick={redoStep}>
+                <Redo2 size={13} /> Redo
               </button>
               {working && (
                 <button className="agent-btn primary" title="Stop the agent’s session now and lift the guard" onClick={releaseAgent}>

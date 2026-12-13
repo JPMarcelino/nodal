@@ -22,7 +22,7 @@ export function bridgeFileUrl(): string {
 /** The port the app expects the bridge on, when it isn't the default. */
 function portFlag(): string {
   const url = A().url || DEFAULT_AGENT_URL;
-  const m = /:(\d+)\//.exec(url);
+  const m = /:(\d+)(?:\/|$)/.exec(url);
   return m && m[1] !== '47821' ? ` --port ${m[1]}` : '';
 }
 
@@ -57,7 +57,7 @@ export function setupSteps(os: HostOs = hostOs()) {
 export function agentSetupPrompt(os: HostOs = hostOs()): string {
   const s = setupSteps(os);
   const shell = os === 'windows' ? 'PowerShell' : 'a shell';
-  const port = (/:(\d+)\//.exec(A().url || DEFAULT_AGENT_URL) ?? [])[1] ?? '47821';
+  const port = (/:(\d+)(?:\/|$)/.exec(A().url || DEFAULT_AGENT_URL) ?? [])[1] ?? '47821';
   return [
     'Nodal (a circuit / schematic designer) is open in my browser and waiting for an AI agent. Connect to it and work through it.',
     '',
@@ -70,6 +70,6 @@ export function agentSetupPrompt(os: HostOs = hostOs()): string {
     `   ${s.call} components.place "@params.json"   (params from a JSON file — avoids shell quoting; "-" reads them from stdin)`,
     `   Or HTTP: POST http://127.0.0.1:${port}/rpc with body {"method": "...", "params": {...}} and header "Authorization: Bearer <token>" (token: ${s.token}).`,
     '   Or register it as an MCP server: command "node", args ["<full path of nodal-agent.mjs>", "mcp"] (then you need not start it yourself).',
-    '4. Begin with session.start {"name": "<your name>", "goal": "<what you will do>"}, and end with session.done {"summary": "..."}. Use session.say to tell me what you are doing, doc.screenshot to look at the drawing, and check.run to verify the wiring.',
+    '4. Begin with session.start {"name": "<your name>", "goal": "<what you will do>"}, and end with session.done {"summary": "..."}. Use session.say to tell me what you are doing, doc.inspect to check layout (overlaps, pins, wires through parts), doc.screenshot to look at the drawing, and check.run to verify the wiring. Pins can be written "R1.2" in wires.connect / wires.net.',
   ].join('\n');
 }

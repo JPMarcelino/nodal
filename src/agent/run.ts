@@ -51,6 +51,7 @@ function describe(method: string, p: Record<string, unknown>, r: unknown): strin
   const res = (r ?? {}) as Record<string, unknown>;
   const q = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v));
   const tgt = (t: unknown) => {
+    if (typeof t === 'string') return t;
     const o = (t ?? {}) as Record<string, unknown>;
     if (o.ref !== undefined || o.comp !== undefined) return `${o.ref ?? o.comp}.${o.port}`;
     if (o.junction !== undefined) return `junction`;
@@ -68,6 +69,12 @@ function describe(method: string, p: Record<string, unknown>, r: unknown): strin
       return `Wired ${tgt(p.from)} → ${tgt(p.to)}${p.label ? ` (${p.label})` : ''}`;
     case 'wires.connectMany':
       return `Drew ${(p.wires as unknown[])?.length ?? 0} wires`;
+    case 'wires.net':
+      return `Wired net ${(p.pins as unknown[])?.map(tgt).join(', ') ?? ''}${p.label ? ` (${p.label})` : ''}`;
+    case 'history.undo':
+      return `Undid: ${res.undone ?? 'a step'}`;
+    case 'history.redo':
+      return `Redid: ${res.redone ?? 'a step'}`;
     case 'shapes.add':
       return `Added ${p.kind}${p.text ? ` “${String(p.text).slice(0, 40)}”` : ''}`;
     case 'shapes.note':
@@ -101,6 +108,7 @@ function describe(method: string, p: Record<string, unknown>, r: unknown): strin
 let userViewAt = 0;
 let inputAt = 0;
 let following = false;
+let followTimer: ReturnType<typeof setTimeout> | undefined;
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
   for (const ev of ['pointerdown', 'wheel', 'keydown', 'touchstart']) window.addEventListener(ev, () => (inputAt = Date.now()), { capture: true, passive: true });
 }
@@ -153,8 +161,9 @@ function followTo(page: string, ids: string[], force = false) {
     const c = { x: b.x + b.w / 2, y: b.y + b.h / 2 };
     glideView({ zoom, x: pad + w / 2 - c.x * zoom, y: canvasSize.h / 2 - c.y * zoom }, 420);
   } finally {
-    // the glide's own frames are the agent's too
-    setTimeout(() => (following = false), 500);
+    // the glide's own frames are the agent's too (one timer: a newer glide extends it)
+    clearTimeout(followTimer);
+    followTimer = setTimeout(() => (following = false), 500);
   }
 }
 
@@ -248,6 +257,13 @@ export async function runCall(method: string, params: Record<string, unknown> = 
     const result = await invoke(method, params, ctx);
     const desc = describe(method, params, result);
     const ids = finish(tx, desc);
+    for (const fn of tx.afterCommit) {
+      try {
+        fn();
+      } catch (e) {
+        console.error('[agent] after', method, e);
+      }
+    }
     if (!quiet) {
       logAgent({ kind: 'call', method, text: desc, ms: Math.round(performance.now() - t0), ids: ids.length ? ids.slice(0, 200) : undefined, page: tx.page });
       if (!ids.length && (method === 'doc.screenshot' || method === 'check.run' || method === 'doc.inspect')) {

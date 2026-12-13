@@ -278,3 +278,156 @@ describe('viewer (HTTP + WebSocket)', () => {
     }
   });
 });
+
+describe('circuit_build upgrades', () => {
+  it('fills "$0" with the id and leaves literal text alone', async () => {
+    const { fillRefs } = await import('../mcp/build');
+    const results = [{ id: 'c1', ref: 'R1' }];
+    expect(fillRefs('$0', results)).toBe('c1');
+    expect(fillRefs('$0.ref', results)).toBe('R1');
+    expect(fillRefs({ text: '$0' }, results)).toEqual({ text: '$0' });
+    expect(fillRefs({ value: '$5' }, results)).toEqual({ value: '$5' });
+  });
+
+  it('ties pins to rails, places by pin, duplicates and groups', async () => {
+    const app = new App();
+    const r = data(
+      await callTool(app, 'circuit_build', {
+        ops: [
+          { op: 'place', symbol: 'resistor', ref: 'R1', at: [200, 200] },
+          { op: 'rail', pins: ['R1.2'], symbol: 'gnd' },
+          { op: 'place', symbol: 'capacitor', ref: 'C1', pin_at: { pin: '1', at: [400, 200] } },
+        ],
+      }),
+    );
+    expect(r.results[1].rails[0].wire).toBeTruthy();
+    const c1 = r.results[2];
+    const pin1 = Object.entries(c1.pins).find(([k]) => k === '1' || k.startsWith('1:'))![1] as number[];
+    expect([pin1[0], pin1[1]]).toEqual([400, 200]);
+    const ins = data(await callTool(app, 'circuit_inspect', {}));
+    expect(Object.values(ins.nets).some((pins: any) => pins.includes('R1.2'))).toBe(true);
+    const dup = data(await callTool(app, 'circuit_build', { ops: [{ op: 'duplicate', ids: ['R1', 'C1'] }, { op: 'group', ids: ['R1', 'C1'], name: 'pair' }] }));
+    expect(dup.results[0].refs).toHaveLength(2);
+    expect(dup.results[0].refs).not.toContain('R1');
+    expect(dup.results[1].id).toBeTruthy();
+  });
+
+  it('dry-runs a build: results and a health delta, nothing kept', async () => {
+    const { app } = await rcApp();
+    const before = app.engine.doc;
+    const r = data(await callTool(app, 'circuit_build', { dry_run: true, ops: [{ op: 'place', symbol: 'resistor', ref: 'R9', at: [600, 600] }] }));
+    expect(r.dry_run).toBe(true);
+    expect(r.delta).toHaveProperty('introduced');
+    expect(r.delta.introduced.length).toBeGreaterThan(0);
+    expect(app.engine.doc).toBe(before);
+  });
+
+  it('explains a cross-page connect and suggests near refs', async () => {
+    const { app } = await rcApp();
+    await callTool(app, 'circuit_file', { action: 'page_add', name: 'Two' });
+    await callTool(app, 'circuit_build', { ops: [{ op: 'place', symbol: 'resistor', ref: 'R5', at: [0, 0] }] });
+    const r = await callTool(app, 'circuit_build', { ops: [{ op: 'connect', from: 'R5.1', to: 'C1.1' }] });
+    expect(r.isError).toBe(true);
+    expect(JSON.stringify(data(r))).toMatch(/page/i);
+    const typo = await callTool(app, 'circuit_build', { ops: [{ op: 'update', ids: ['R55'], set: { value: '1' } }] });
+    expect(JSON.stringify(data(typo))).toMatch(/R5/);
+  });
+
+  it('exports only the given ids and manages pages', async () => {
+    const { app } = await rcApp();
+    const spice = (await callTool(app, 'circuit_export', { format: 'spice', ids: ['R1'] })).content[0].text!;
+    expect(spice).toMatch(/R1/);
+    expect(spice).not.toMatch(/C1 /);
+    const two = data(await callTool(app, 'circuit_file', { action: 'page_duplicate', page: app.engine.page, name: 'Copy' }));
+    expect(two.pages.length).toBe(2);
+    const del = data(await callTool(app, 'circuit_file', { action: 'page_delete', page: two.id }));
+    expect(del.pages.length).toBe(1);
+    expect((await callTool(app, 'circuit_file', { action: 'page_delete', page: app.engine.page })).isError).toBe(true);
+    const bad = data(await callTool(app, 'circuit_file', { action: 'settings', settings: { nope: 1 } }));
+    expect(JSON.stringify(bad)).toMatch(/grid/);
+  });
+
+  it('finds symbols by EE alias and by a misspelling', async () => {
+    const app = new App();
+    const nmos = data(await callTool(app, 'symbols_search', { query: 'mosfet' }));
+    expect(nmos.symbols.length).toBeGreaterThan(0);
+    const typo = data(await callTool(app, 'symbols_search', { query: 'resistr' }));
+    expect(typo.symbols.map((s: any) => s.id)).toContain('resistor');
+  });
+});
+
+describe('files: new detaches', () => {
+  it('does not overwrite the attached file with a blank circuit', async () => {
+    const dir = mkdtempSync(`${tmpdir()}/nodal-mcp-new-`);
+    try {
+      const file = `${dir}/keep.nodal`;
+      const app = new App({ file });
+      await callTool(app, 'circuit_build', { ops: RC });
+      const r = data(await callTool(app, 'circuit_file', { action: 'new', name: 'Blank' }));
+      expect(r.detached_file).toBe(file);
+      await callTool(app, 'circuit_build', { ops: [{ op: 'place', symbol: 'resistor', at: [0, 0] }] });
+      const saved = JSON.parse(readFileSync(file, 'utf8'));
+      expect(Object.values(saved.items).filter((i: any) => i.type === 'component')).toHaveLength(5);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('MCP cancellation and human markup', () => {
+  it('drops the answer of a cancelled human_feedback', async () => {
+    const app = new App();
+    const ac = new AbortController();
+    const waiting = handleMessage(app, { jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'human_feedback', arguments: { wait: true, timeout_s: 30 } } }, () => {}, ac.signal);
+    await new Promise((r) => setTimeout(r, 20));
+    ac.abort();
+    const res: any = await waiting;
+    expect(res === null || /cancel/.test(JSON.stringify(res))).toBe(true);
+  });
+
+  it('grounds an arrow by what it points at, and moves notes', () => {
+    const e = new Engine(sampleDoc());
+    const h = new Human();
+    const u1 = Object.values(e.doc.items).find((i): i is ComponentItem => i.type === 'component' && i.symbol === 'ne555')!;
+    const tip = [u1.x - 10, u1.y];
+    const shaft = Array.from({ length: 12 }, (_, i) => [u1.x - 200 + (i * 190) / 11, u1.y]);
+    h.add({ kind: 'stroke', id: 'A', pts: [...shaft, [tip[0] - 12, tip[1] - 10]] }, e.page);
+    const g = groundAll(e.doc, h.annotations) as any[];
+    expect(g[0].shape).toBe('arrow');
+    expect(JSON.stringify(g[0].pointing_at)).toMatch(/U1/);
+    h.add({ kind: 'note', id: 'N', at: [0, 0], text: 'here' }, e.page);
+    expect(h.moveNote('N', [10, 20], null)).toBe(true);
+    expect((h.annotations.find((a) => a.id === 'N') as any).at).toEqual([10, 20]);
+    expect(h.moveNote('N', ['x', 1])).toBe(false);
+  });
+
+  it('keeps unread messages after circuit_inspect and human_clear', async () => {
+    const { app } = await rcApp();
+    app.human.submit('message', 'hello', []);
+    await callTool(app, 'circuit_inspect', {});
+    await callTool(app, 'human_clear', {});
+    const fb = data(await callTool(app, 'human_feedback', {}));
+    expect(JSON.stringify(fb)).toMatch(/hello/);
+  });
+});
+
+describe('viewer download', () => {
+  it('serves the circuit as .nodal and SVG with the key only', async () => {
+    const { app } = await rcApp();
+    const v = new Viewer(app, { port: 0 });
+    await v.start();
+    try {
+      const base = v.url.replace(/\/\?k=.*/, '');
+      const key = new URL(v.url).searchParams.get('k')!;
+      const nodal = await fetch(`${base}/download?k=${key}&format=nodal`);
+      expect(nodal.status).toBe(200);
+      expect(nodal.headers.get('content-disposition')).toMatch(/attachment/);
+      expect(Object.keys(JSON.parse(await nodal.text()).items).length).toBeGreaterThan(5);
+      const svg = await fetch(`${base}/download?k=${key}&format=svg`);
+      expect(await svg.text()).toContain('<svg');
+      expect((await fetch(`${base}/download?k=nope&format=svg`)).status).toBe(403);
+    } finally {
+      v.stop();
+    }
+  });
+});
