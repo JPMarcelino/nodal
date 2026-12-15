@@ -1,9 +1,11 @@
 import { produce } from 'immer';
-import { eq, projectOnSegment } from './geometry';
+import { componentBounds, eq, pointInRect, projectOnSegment } from './geometry';
 import { cleanup, foldJunctionsAtPins, splitWire } from './ops';
 import { instanceSymbol } from './registry';
-import type { CircuitDoc, ComponentItem, Endpoint, Point, WireItem } from './types';
-import { portPosition, wirePolyline } from './wires';
+import type { CircuitDoc, ComponentItem, Endpoint, JunctionItem, Point, WireItem } from './types';
+import { endpointInfo, portPosition, wirePolyline } from './wires';
+
+const LABEL_FIELDS = ['label', 'labelAt', 'labelSide', 'labelHidden', 'labelStyle'] as const;
 
 /** Parts that are new in `next`, or were moved, turned, flipped, resized or swapped since `prev`. */
 export function landedParts(prev: CircuitDoc, next: CircuitDoc): ComponentItem[] {
@@ -104,19 +106,81 @@ export function attachLandedPins(prev: CircuitDoc, next: CircuitDoc): CircuitDoc
     // the dot into the pin first, so a piece left between two pins is seen
     // (including the one running through the part from the dot to its other pin)
     foldJunctionsAtPins(doc, made, new Set(pins.map((p) => `${p.comp}:${p.port}`)));
-    // a part dropped across a wire: the piece between its own pins would short it
+    // a part dropped across a wire: remove any piece in `made` that shorts two pins of that part
+    // (directly pin-to-pin, pin-to-stacked-pin, or via an unlocked junction inside the part's body)
+    const pinsByComp = new Map<string, { port: string; pt: Point }[]>();
+    for (const p of pins) {
+      const list = pinsByComp.get(p.comp);
+      if (list) list.push({ port: p.port, pt: p.pt });
+      else pinsByComp.set(p.comp, [{ port: p.port, pt: p.pt }]);
+    }
+    const shortIds = new Set<string>();
+    const otherPinAt = (comp: string, port: string, ep: Endpoint): boolean => {
+      if (ep.kind === 'port' && ep.comp === comp && ep.port !== port) return true;
+      const at = endpointInfo(doc, ep)?.pt;
+      if (!at) return false;
+      const cp = pinsByComp.get(comp);
+      return !!cp && cp.some((p) => p.port !== port && eq(p.pt, at));
+    };
     for (const id of made) {
       const w = doc.items[id];
-      if (w?.type === 'wire' && w.a.kind === 'port' && w.b.kind === 'port' && w.a.comp === w.b.comp && w.a.port !== w.b.port) delete doc.items[id];
+      if (w?.type !== 'wire') continue;
+      if (w.a.kind === 'port' && otherPinAt(w.a.comp, w.a.port, w.b)) shortIds.add(id);
+      else if (w.b.kind === 'port' && otherPinAt(w.b.comp, w.b.port, w.a)) shortIds.add(id);
     }
-    // folding a dot onto a pin can leave a wire running nowhere (a self-loop on the pin, a
-    // zero-length piece between two stacked pins) or dots stacked on one spot: tidy those away
-    if (needsCleanup(doc)) cleanup(doc);
+    // junction sitting inside a landed part's body that bridges two different pins of that part
+    for (const c of parts) {
+      const cp = pinsByComp.get(c.id);
+      if (!cp || cp.length < 2) continue;
+      const box = componentBounds(c, instanceSymbol(doc, c));
+      for (const it of Object.values(doc.items)) {
+        if (it.type !== 'junction' || it.locked || !pointInRect(it as JunctionItem, box, 0.01)) continue;
+        const touching = new Map<string, string[]>();
+        for (const id of made) {
+          const w = doc.items[id];
+          if (w?.type !== 'wire') continue;
+          const onJ = (w.a.kind === 'junction' && w.a.id === it.id) || (w.b.kind === 'junction' && w.b.id === it.id);
+          if (!onJ) continue;
+          const other = w.a.kind === 'junction' && w.a.id === it.id ? w.b : w.a;
+          if (other.kind === 'port' && other.comp === c.id) {
+            const list = touching.get(other.port) ?? [];
+            list.push(id);
+            touching.set(other.port, list);
+          }
+        }
+        if (touching.size >= 2) {
+          for (const ids of touching.values()) for (const id of ids) shortIds.add(id);
+        }
+      }
+    }
+    // preserve a net label drawn on a deleted shorting stretch onto an adjacent surviving half
+    const sameEnd = (x: Endpoint, y: Endpoint) =>
+      x.kind === y.kind &&
+      ((x.kind === 'port' && y.kind === 'port' && x.comp === y.comp && x.port === y.port) ||
+        (x.kind === 'junction' && y.kind === 'junction' && x.id === y.id));
+    for (const id of shortIds) {
+      const w = doc.items[id];
+      if (w?.type !== 'wire' || !w.label) continue;
+      const sibling = [...made]
+        .filter((sid) => !shortIds.has(sid))
+        .map((sid) => doc.items[sid])
+        .find((s): s is WireItem => s?.type === 'wire' && !s.label && (sameEnd(s.a, w.a) || sameEnd(s.b, w.a) || sameEnd(s.a, w.b) || sameEnd(s.b, w.b)));
+      if (sibling) {
+        for (const k of LABEL_FIELDS) {
+          if (k === 'labelAt') delete sibling.labelAt;
+          else if (w[k] !== undefined) (sibling as unknown as Record<string, unknown>)[k] = w[k];
+        }
+      }
+    }
+    for (const id of shortIds) delete doc.items[id];
+    // folding a dot onto a pin or removing shorting pieces can leave a wire running nowhere or
+    // orphan/dangling junctions: tidy those away
+    if (shortIds.size || needsCleanup(doc)) cleanup(doc);
   });
 }
 
 /** A wire of zero length (both ends on one spot, no route in between), or two dots on one spot. */
-function needsCleanup(doc: CircuitDoc): boolean {
+export function needsCleanup(doc: CircuitDoc): boolean {
   const dots = new Set<string>();
   for (const it of Object.values(doc.items)) {
     if (it.type === 'junction') {
@@ -124,7 +188,7 @@ function needsCleanup(doc: CircuitDoc): boolean {
       if (dots.has(k)) return true;
       dots.add(k);
     }
-    if (it.type !== 'wire') continue;
+    if (it.type !== 'wire' || it.locked) continue;
     const pts = wirePolyline(doc, it);
     if (pts.length < 2 || pts.every((q) => eq(q, pts[0]))) return true;
   }
@@ -133,18 +197,18 @@ function needsCleanup(doc: CircuitDoc): boolean {
 
 /**
  * Wires that were already on a part that just landed (turned, flipped, moved) and whose route
- * now runs across another pin of that same part. Such a lead touches the pin only by accident of
- * the turn: recording that touch would short the part.
+ * (or free end) now touches another pin of that same part. Such a lead touches the pin only by
+ * accident of the move/turn: recording that touch would short the part.
  */
 export function ownLeadsAcrossPins(prev: CircuitDoc, next: CircuitDoc): Set<string> {
   const out = new Set<string>();
   const parts = landedParts(prev, next);
   if (!parts.length) return out;
   for (const c of parts) {
-    const pins: Point[] = [];
+    const pins: { port: string; pt: Point }[] = [];
     for (const p of instanceSymbol(next, c).ports) {
       const at = portPosition(next, c, p.id);
-      if (at) pins.push(at.pt);
+      if (at) pins.push({ port: p.id, pt: at.pt });
     }
     if (pins.length < 2) continue;
     for (const w of Object.values(next.items)) {
@@ -153,9 +217,12 @@ export function ownLeadsAcrossPins(prev: CircuitDoc, next: CircuitDoc): Set<stri
       if (before?.type !== 'wire' || !(onPart(before.a, c.id) || onPart(before.b, c.id))) continue;
       const full = wirePolyline(next, w);
       if (full.length < 2) continue;
-      const first = full[0];
-      const last = full[full.length - 1];
-      const across = pins.some((pt) => !eq(pt, first) && !eq(pt, last) && full.some((q, i) => i > 0 && projectOnSegment(pt, full[i - 1], q).d < 0.5));
+      const across = pins.some(
+        ({ port, pt }) =>
+          !onPort(w.a, c.id, port) &&
+          !onPort(w.b, c.id, port) &&
+          full.some((q, i) => i > 0 && projectOnSegment(pt, full[i - 1], q).d < 0.5),
+      );
       if (across) out.add(w.id);
     }
   }

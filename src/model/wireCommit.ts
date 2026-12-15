@@ -3,7 +3,7 @@ import { eq, simplify } from './geometry';
 import { cleanup, splitWire } from './ops';
 import type { CircuitDoc, Endpoint, Point, WireAngle, WireItem, WireStyle } from './types';
 import { routeLeg, routeObstacles } from './route';
-import { adjustWireForMove, endpointInfo, hitWire, wirePolyline } from './wires';
+import { adjustWireForMove, endpointInfo, hitWire, unfoldSelfOverlaps, wirePolyline } from './wires';
 
 /* ------------------------------------------------------------------ */
 /* Wire gesture targets (UI-agnostic copy of the Canvas Target type)   */
@@ -135,10 +135,12 @@ export function resolveWireEndpoint(doc: CircuitDoc, t: WireTarget, self?: strin
       return { kind: 'junction', id: jid };
     }
     case 'wire': {
-      // re-locate the wire under the point (ids may have changed after a previous split)
+      // prefer the targeted wire so a crossing or nearby wire doesn't steal the snap;
+      // fall back to a general hit test if an earlier split replaced the wire id
       const polys = new Map<string, Point[]>();
       for (const it of Object.values(doc.items)) if (it.type === 'wire' && it.id !== self && !it.hidden && !it.locked) polys.set(it.id, wirePolyline(doc, it));
-      const hit = hitWire(polys, t.pt, 0.5);
+      const preferred = polys.has(t.wire) ? hitWire(new Map([[t.wire, polys.get(t.wire)!]]), t.pt, 0.5) : null;
+      const hit = preferred ?? hitWire(polys, t.pt, 0.5);
       if (!hit) return { kind: 'free', ...t.pt };
       const pts = polys.get(hit.wire)!;
       if (eq(pts[0], t.pt) || eq(pts[pts.length - 1], t.pt)) {
@@ -228,7 +230,7 @@ export function moveWireSegment(doc: CircuitDoc, wireId: string, base: Point[], 
   if (s === pts.length - 2 && !freeB) pts.splice(pts.length - 1, 0, { ...pts[pts.length - 1] });
   pts[s] = { x: pts[s].x + dx, y: pts[s].y + dy };
   pts[s + 1] = { x: pts[s + 1].x + dx, y: pts[s + 1].y + dy };
-  const full = simplify(pts);
+  const full = unfoldSelfOverlaps(pts);
   if (wire.a.kind === 'free') wire.a = { kind: 'free', ...full[0] };
   if (wire.b.kind === 'free') wire.b = { kind: 'free', ...full[full.length - 1] };
   wire.pts = full.slice(1, -1);

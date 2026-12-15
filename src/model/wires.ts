@@ -365,25 +365,71 @@ export function snapOnSegment(pt: Point, a: Point, b: Point, grid: number): Poin
   return pt;
 }
 
+/**
+ * Removes collinear self-overlapping foldback loops from a polyline (where a
+ * wire retraces part of one of its own earlier segments), while preserving
+ * legitimate crossings, U-detours around obstacles, and closed non-overlapping loops.
+ */
+export function unfoldSelfOverlaps(pts: Point[]): Point[] {
+  const EPS = 0.01;
+  const overlapLen = (a1: Point, a2: Point, b1: Point, b2: Point): number => {
+    const dx = a2.x - a1.x;
+    const dy = a2.y - a1.y;
+    const len2 = dx * dx + dy * dy;
+    if (len2 < EPS * EPS) return 0;
+    const len = Math.sqrt(len2);
+    if (Math.abs(dx * (b1.y - a1.y) - dy * (b1.x - a1.x)) / len > EPS) return 0;
+    if (Math.abs(dx * (b2.y - a1.y) - dy * (b2.x - a1.x)) / len > EPS) return 0;
+    const t1 = ((b1.x - a1.x) * dx + (b1.y - a1.y) * dy) / len2;
+    const t2 = ((b2.x - a1.x) * dx + (b2.y - a1.y) * dy) / len2;
+    const lo = Math.max(0, Math.min(t1, t2));
+    const hi = Math.min(1, Math.max(t1, t2));
+    return (hi - lo) * len;
+  };
+  let cur = simplify(pts);
+  for (let pass = 0; pass < cur.length; pass++) {
+    let folded = false;
+    for (let i = 0; i < cur.length - 1 && !folded; i++) {
+      for (let j = i + 2; j < cur.length - 1; j++) {
+        if (overlapLen(cur[i], cur[i + 1], cur[j], cur[j + 1]) > EPS) {
+          cur = simplify([...cur.slice(0, i + 1), ...cur.slice(j + 1)]);
+          folded = true;
+          break;
+        }
+      }
+    }
+    if (!folded) break;
+  }
+  return cur;
+}
+
 /** Translation of a wire whose endpoints moved by the given offsets; keeps segments orthogonal. */
 export function adjustWireForMove(full: Point[], moveA: Point | null, moveB: Point | null, ortho: boolean): Point[] {
   const pts = full.map((p) => ({ ...p }));
   const n = pts.length;
   if (n < 2) return pts;
   if (moveA && moveB && eq(moveA, moveB)) return pts.map((p) => ({ x: p.x + moveA.x, y: p.y + moveA.y }));
-  const shiftEnd = (endIdx: number, nextIdx: number, m: Point) => {
-    const e = pts[endIdx];
-    const nb = pts[nextIdx];
-    const wasHoriz = Math.abs(e.y - nb.y) < 0.01;
-    const wasVert = Math.abs(e.x - nb.x) < 0.01;
-    e.x += m.x;
-    e.y += m.y;
-    if (!ortho || nextIdx === (endIdx === 0 ? n - 1 : 0)) return;
-    if (wasHoriz && !wasVert) nb.y += m.y;
-    else if (wasVert && !wasHoriz) nb.x += m.x;
-  };
-  if (moveA) shiftEnd(0, 1, moveA);
-  if (moveB) shiftEnd(n - 1, n - 2, moveB);
+  // capture initial leg orientations before mutating any shared interior bend (e.g. a 3-point L-wire)
+  const horizA = Math.abs(full[0].y - full[1].y) < 0.01 && Math.abs(full[0].x - full[1].x) >= 0.01;
+  const vertA = Math.abs(full[0].x - full[1].x) < 0.01 && Math.abs(full[0].y - full[1].y) >= 0.01;
+  const horizB = Math.abs(full[n - 1].y - full[n - 2].y) < 0.01 && Math.abs(full[n - 1].x - full[n - 2].x) >= 0.01;
+  const vertB = Math.abs(full[n - 1].x - full[n - 2].x) < 0.01 && Math.abs(full[n - 1].y - full[n - 2].y) >= 0.01;
+  if (moveA) {
+    pts[0].x += moveA.x;
+    pts[0].y += moveA.y;
+    if (ortho && n > 2) {
+      if (horizA) pts[1].y += moveA.y;
+      else if (vertA) pts[1].x += moveA.x;
+    }
+  }
+  if (moveB) {
+    pts[n - 1].x += moveB.x;
+    pts[n - 1].y += moveB.y;
+    if (ortho && n > 2) {
+      if (horizB) pts[n - 2].y += moveB.y;
+      else if (vertB) pts[n - 2].x += moveB.x;
+    }
+  }
   return pts;
 }
 

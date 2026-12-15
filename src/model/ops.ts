@@ -371,8 +371,11 @@ export function foldJunctionsAtPins(doc: CircuitDoc, touched?: Set<string>, only
   let changed = false;
   for (const it of Object.values(doc.items)) {
     if (it.type !== 'junction' || it.locked) continue;
+    const ws = attachedWires(doc, it.id);
+    // a junction holding a locked wire is an anchor: leave it alone so the locked wire isn't rewired
+    if (ws.some((id) => doc.items[id]?.locked)) continue;
     // a two-way dot may be a crossing just unsoldered: leave it off the pin
-    if (!only && attachedWires(doc, it.id).length < 3) continue;
+    if (!only && ws.length < 3) continue;
     const port = pins.get(spotKey(doc, it, itemPage(doc, it)));
     if (!port) continue;
     for (const w of Object.values(doc.items)) {
@@ -437,6 +440,7 @@ export function cleanup(doc: CircuitDoc) {
       } else if (ends <= 2) {
         // a dangling junction, or a single loop closing on itself, becomes free wire ends
         const w = doc.items[ws[0]] as WireItem;
+        if (w.locked) continue;
         const free: Endpoint = { kind: 'free', x: it.x, y: it.y };
         if (refersTo(w.a, it.id)) w.a = free;
         if (refersTo(w.b, it.id)) w.b = { ...free };
@@ -456,6 +460,7 @@ export function cleanup(doc: CircuitDoc) {
  * wire has to stay (it holds a pin to a locked junction).
  */
 function collapseWire(doc: CircuitDoc, w: WireItem): boolean {
+  if (w.locked) return false;
   const same = endpointOwner(w.a) === endpointOwner(w.b) && (w.a.kind !== 'port' || (w.b.kind === 'port' && w.a.port === w.b.port));
   const loose = (ep: Endpoint) => ep.kind === 'junction' && !doc.items[ep.id]?.locked;
   // a locked junction is an anchor: fold the other end into it, never it away
@@ -498,7 +503,7 @@ function mergeAtJunction(doc: CircuitDoc, jid: string, w1id: string, w2id: strin
   // style, a hop layer or a group belongs to its wire, so those stay apart too.
   const named = (w: WireItem) => (w.label ?? '').trim();
   if (named(w1) && named(w2) && named(w1) !== named(w2)) return false;
-  if (!!w1.locked !== !!w2.locked || !!w1.hidden !== !!w2.hidden) return false;
+  if (w1.locked || w2.locked || !!w1.hidden !== !!w2.hidden) return false;
   if ((w1.hopLayer ?? 0) !== (w2.hopLayer ?? 0) || (w1.group ?? null) !== (w2.group ?? null)) return false;
   if (JSON.stringify(w1.style ?? null) !== JSON.stringify(w2.style ?? null)) return false;
   let p1 = wirePolyline(doc, w1);
@@ -1232,12 +1237,36 @@ export function flipItems(doc: CircuitDoc, ids: Set<string>, axis: 'x' | 'y', pi
   rerouteTurnedWires(base, doc, ids);
 }
 
+/** Whether two polylines share a collinear overlapping stretch longer than 0.01px. */
+function polylinesOverlap(a: Point[], b: Point[]): boolean {
+  const EPS = 0.01;
+  for (let i = 0; i < a.length - 1; i++) {
+    const a1 = a[i];
+    const a2 = a[i + 1];
+    const dx = a2.x - a1.x;
+    const dy = a2.y - a1.y;
+    const len2 = dx * dx + dy * dy;
+    if (len2 < EPS * EPS) continue;
+    const len = Math.sqrt(len2);
+    for (let j = 0; j < b.length - 1; j++) {
+      const b1 = b[j];
+      const b2 = b[j + 1];
+      if (Math.abs(dx * (b1.y - a1.y) - dy * (b1.x - a1.x)) / len > EPS) continue;
+      if (Math.abs(dx * (b2.y - a1.y) - dy * (b2.x - a1.x)) / len > EPS) continue;
+      const t1 = ((b1.x - a1.x) * dx + (b1.y - a1.y) * dy) / len2;
+      const t2 = ((b2.x - a1.x) * dx + (b2.y - a1.y) * dy) / len2;
+      if ((Math.min(1, Math.max(t1, t2)) - Math.max(0, Math.min(t1, t2))) * len > EPS) return true;
+    }
+  }
+  return false;
+}
+
 /**
  * After a turn or flip, a wire from a turned part to something that stayed
- * can end up running back through the part's body or over its other pins
- * (a lone diode flipped: each lead now crosses the diode to reach its old
- * net). Such wires are routed afresh around the parts, so the drawing shows
- * the connections the netlist has.
+ * can end up running back through the part's body, over its other pins, or
+ * onto another wire's endpoint or run (a lone diode flipped, or an op-amp turned
+ * repeatedly). Such wires are routed afresh around the obstacles, so the drawing
+ * keeps the connections the netlist had.
  */
 function rerouteTurnedWires(base: CircuitDoc, doc: CircuitDoc, ids: Set<string>) {
   const parts = [...ids].map((id) => doc.items[id]).filter((it): it is ComponentItem => it?.type === 'component' && !base.items[it.id]?.locked);
@@ -1251,21 +1280,58 @@ function rerouteTurnedWires(base: CircuitDoc, doc: CircuitDoc, ids: Set<string>)
     const o = endpointOwner(ep);
     return !!o && ids.has(o) && !base.items[o]?.locked;
   };
+  const allWires = Object.values(doc.items).filter((i): i is WireItem => i.type === 'wire' && !i.hidden);
+  const curPolys = new Map(allWires.map((w) => [w.id, wirePolyline(doc, w)]));
+  const basePolys = new Map(allWires.map((w) => [w.id, base.items[w.id]?.type === 'wire' ? wirePolyline(base, base.items[w.id] as WireItem) : []]));
+  // external spots (pins, junctions, free wire ends) that a swung lead must not accidentally solder onto
+  const spots: { pt: Point; owner: string }[] = [];
+  for (const it of Object.values(doc.items)) {
+    if (it.hidden) continue;
+    if (it.type === 'junction') spots.push({ pt: { x: it.x, y: it.y }, owner: it.id });
+    else if (it.type === 'component') {
+      for (const p of instanceSymbol(doc, it).ports) {
+        const at = endpointInfo(doc, { kind: 'port', comp: it.id, port: p.id });
+        if (at) spots.push({ pt: at.pt, owner: it.id });
+      }
+    } else if (it.type === 'wire') {
+      if (it.a.kind === 'free') spots.push({ pt: { x: it.a.x, y: it.a.y }, owner: it.id });
+      if (it.b.kind === 'free') spots.push({ pt: { x: it.b.x, y: it.b.y }, owner: it.id });
+    }
+  }
+  const touchesPoly = (poly: Point[], pt: Point) => poly.some((q, i) => i > 0 && projectOnSegment(pt, poly[i - 1], q).d < 0.5);
   const bad: { w: WireItem; end: 'a' | 'b' }[] = [];
-  for (const w of Object.values(doc.items)) {
-    if (w.type !== 'wire' || w.locked || ids.has(w.id)) continue;
+  for (const w of allWires) {
+    if (w.locked || ids.has(w.id)) continue;
     const ma = moving(w.a) && w.a.kind === 'port';
     const mb = moving(w.b) && w.b.kind === 'port';
     if (ma === mb || moving(ma ? w.b : w.a)) continue;
-    const full = wirePolyline(doc, w);
+    const full = curPolys.get(w.id)!;
     if (full.length < 2) continue;
+    const prevPoly = basePolys.get(w.id) ?? [];
     const ends = [full[0], full[full.length - 1]];
-    // a pin drawn inside its own outline necessarily starts there
     const own = (w[ma ? 'a' : 'b'] as Extract<Endpoint, { kind: 'port' }>).comp;
+    const pinInfo = endpointInfo(doc, w[ma ? 'a' : 'b']);
     const pinAt = ma ? full[0] : full[full.length - 1];
-    const crosses = full.some((q, i) => i > 0 && bodies.some((b) => !(b.id === own && pointInRect(pinAt, b.r)) && segmentIntersectsRect(full[i - 1], q, b.r)));
-    const overPin = pins.some((p) => !ends.some((e) => eq(e, p)) && full.some((q, i) => i > 0 && projectOnSegment(p, full[i - 1], q).d < 0.01));
-    if (crosses || overPin) bad.push({ w, end: ma ? 'a' : 'b' });
+    const crosses = full.some((q, i) => {
+      if (i === 0) return false;
+      const a = full[i - 1];
+      return bodies.some((b) => {
+        if (!segmentIntersectsRect(a, q, b.r)) return false;
+        // a pin drawn inside its own outline may leave along its outward lead on the attached end segment only
+        if (b.id === own && pointInRect(pinAt, b.r)) {
+          const isLeadSeg = (ma && i === 1) || (mb && i === full.length - 1);
+          if (isLeadSeg && pinInfo && (pinInfo.dir.x || pinInfo.dir.y)) {
+            const away = ma ? sub(q, a) : sub(a, q);
+            if (away.x * pinInfo.dir.x + away.y * pinInfo.dir.y > 0) return false;
+          }
+        }
+        return true;
+      });
+    });
+    const overPin = pins.some((p) => !ends.some((e) => eq(e, p)) && full.some((q, i) => i > 0 && projectOnSegment(p, full[i - 1], q).d < 0.5));
+    const hitsSpot = spots.some((s) => s.owner !== w.id && !ends.some((e) => eq(e, s.pt)) && touchesPoly(full, s.pt) && !touchesPoly(prevPoly, s.pt));
+    const overlapsOther = allWires.some((o) => o.id !== w.id && polylinesOverlap(full, curPolys.get(o.id)!) && !polylinesOverlap(prevPoly, basePolys.get(o.id) ?? []));
+    if (crosses || overPin || hitsSpot || overlapsOther) bad.push({ w, end: ma ? 'a' : 'b' });
   }
   const pending = new Set(bad.map((b) => b.w.id));
   for (const { w, end } of bad) {

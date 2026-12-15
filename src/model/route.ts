@@ -61,8 +61,15 @@ export function routeObstacles(doc: CircuitDoc, excludeWires?: Set<string>): Rou
         if (info) pins.push(info.pt);
       }
     } else if (it.type === 'junction') nodes.push({ x: it.x, y: it.y });
-    else if (it.type === 'wire' && !excludeWires?.has(it.id)) {
+    else if (it.type === 'wire') {
       const pts = wirePolyline(doc, it);
+      if (excludeWires?.has(it.id)) {
+        // excluded wires are about to be rerouted, so skip their runs/bends,
+        // but keep their fixed free ends as obstacles so other rerouted wires don't short onto them
+        if (it.a.kind === 'free' && pts.length) nodes.push(pts[0]);
+        if (it.b.kind === 'free' && pts.length) nodes.push(pts[pts.length - 1]);
+        continue;
+      }
       for (let i = 0; i < pts.length; i++) {
         nodes.push(pts[i]);
         if (i === 0) continue;
@@ -97,6 +104,8 @@ const dirIndex = (d?: Point) => (!d || (!d.x && !d.y) ? -1 : d.x > 0 ? 0 : d.x <
 const MAX_AXIS = 320;
 const MAX_EXPAND = 250_000;
 
+const SPOT_TOL = 0.5;
+
 /**
  * Routes one orthogonal leg from `from` to `to`. Returns the full polyline
  * (both ends included, collinear points removed) or null when no clean route
@@ -104,7 +113,7 @@ const MAX_EXPAND = 250_000;
  */
 export function routeLeg(obs: RouteObstacles, from: Point, to: Point, opts: RouteOptions): Point[] | null {
   const g = Math.max(1, opts.grid);
-  if (near(from, to)) return [from, to];
+  if (near(from, to)) return null;
 
   // instance bodies the route may start or end inside (a click on a body, not a pin) don't block it
   const sDir = dirIndex(opts.startDir);
@@ -150,34 +159,101 @@ export function routeLeg(obs: RouteObstacles, from: Point, to: Point, opts: Rout
       for (let i = 0; i < W; i++) if (xs[i] >= r.x - EPS && xs[i] <= r.x + r.w + EPS) blocked[j * W + i] = 1;
     }
   }
+  // index unrelated pins/nodes in the window by rounded X/Y so off-grid spots are blocked along any step
+  const spotsByX = new Map<number, Point[]>();
+  const spotsByY = new Map<number, Point[]>();
+  const addBucket = (m: Map<number, Point[]>, k: number, p: Point) => {
+    const list = m.get(k);
+    if (list) list.push(p);
+    else m.set(k, [p]);
+  };
   for (const p of [...obs.pins, ...obs.nodes]) {
+    if (near(p, from) || near(p, to)) continue;
+    if (p.x < x1 - SPOT_TOL || p.x > x2 + SPOT_TOL || p.y < y1 - SPOT_TOL || p.y > y2 + SPOT_TOL) continue;
+    addBucket(spotsByX, Math.floor(p.x), p);
+    addBucket(spotsByY, Math.floor(p.y), p);
     const i = xi.get(key(p.x));
     const j = yi.get(key(p.y));
     if (i !== undefined && j !== undefined) blocked[j * W + i] = 1;
   }
-  // a pin escapes its own body along its outward direction
-  const escape = (cell: number, d: number) => {
+  const hitsSpot = (a: Point, b: Point, d: number): boolean => {
+    if (d < 2) {
+      const lo = Math.min(a.x, b.x) - SPOT_TOL;
+      const hi = Math.max(a.x, b.x) + SPOT_TOL;
+      const fy = Math.floor(a.y);
+      for (let k = fy - 1; k <= fy + 1; k++) {
+        const list = spotsByY.get(k);
+        if (!list) continue;
+        for (const p of list) if (Math.abs(p.y - a.y) < SPOT_TOL && p.x >= lo && p.x <= hi) return true;
+      }
+      return false;
+    }
+    const lo = Math.min(a.y, b.y) - SPOT_TOL;
+    const hi = Math.max(a.y, b.y) + SPOT_TOL;
+    const fx = Math.floor(a.x);
+    for (let k = fx - 1; k <= fx + 1; k++) {
+      const list = spotsByX.get(k);
+      if (!list) continue;
+      for (const p of list) if (Math.abs(p.x - a.x) < SPOT_TOL && p.y >= lo && p.y <= hi) return true;
+    }
+    return false;
+  };
+  const spotAt = (p: Point): boolean => {
+    const fx = Math.floor(p.x);
+    for (let k = fx - 1; k <= fx + 1; k++) {
+      const list = spotsByX.get(k);
+      if (!list) continue;
+      for (const s of list) if (Math.abs(s.x - p.x) < SPOT_TOL && Math.abs(s.y - p.y) < SPOT_TOL) return true;
+    }
+    return false;
+  };
+
+  // a pin escapes only the body rect(s) that contain it, along its outward direction
+  const startRects = new Set(winRects.filter((r) => inside(from, r)));
+  const endRects = new Set(winRects.filter((r) => inside(to, r)));
+  const startEscape = new Set<number>([startCell]);
+  const endEscape = new Set<number>([endCell]);
+  const escape = (cell: number, d: number, ownRects: Set<Rect>, corridor: Set<number>) => {
     blocked[cell] = 0;
-    if (d < 0) return;
+    if (d < 0 || !ownRects.size) return;
     let c = cell;
     for (let k = 0; k < 64; k++) {
       const p = at(c);
-      if (!winRects.some((r) => inside(p, r))) break;
+      let inOwn = false;
+      for (const r of ownRects) if (inside(p, r)) inOwn = true;
+      if (!inOwn) break;
+      if (k > 0 && (spotAt(p) || winRects.some((r) => !ownRects.has(r) && inside(p, r)))) break;
       blocked[c] = 0;
+      corridor.add(c);
       const i = (c % W) + DIRS[d].x;
       const j = Math.floor(c / W) + DIRS[d].y;
       if (i < 0 || j < 0 || i >= W || j >= H) break;
       c = j * W + i;
     }
   };
-  escape(startCell, sDir);
-  escape(endCell, eDir);
+  escape(startCell, sDir, startRects, startEscape);
+  escape(endCell, eDir, endRects, endEscape);
 
+  const reverse = (d: number) => d ^ 1;
   const onRun = (runs: [number, number][] | undefined, v: number) => !!runs && runs.some(([a, b]) => v > a + EPS && v < b - EPS);
-  /** Extra cost of a step; Infinity when the step cuts through a body. */
-  const stepCost = (a: Point, b: Point, d: number) => {
+  /** Extra cost of a step; Infinity when the step cuts through a body or unrelated pin/node. */
+  const stepCost = (cA: number, cB: number, a: Point, b: Point, d: number) => {
+    if (hitsSpot(a, b, d)) return Infinity;
+    const xLo = Math.min(a.x, b.x);
+    const xHi = Math.max(a.x, b.x);
+    const yLo = Math.min(a.y, b.y);
+    const yHi = Math.max(a.y, b.y);
+    for (const r of winRects) {
+      const cuts =
+        d < 2
+          ? a.y > r.y + EPS && a.y < r.y + r.h - EPS && xHi > r.x + EPS && xLo < r.x + r.w - EPS
+          : a.x > r.x + EPS && a.x < r.x + r.w - EPS && yHi > r.y + EPS && yLo < r.y + r.h - EPS;
+      if (!cuts) continue;
+      const escapingStart = startRects.has(r) && d === sDir && startEscape.has(cA);
+      const enteringEnd = endRects.has(r) && d === reverse(eDir) && endEscape.has(cB);
+      if (!escapingStart && !enteringEnd) return Infinity;
+    }
     const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-    for (const r of winRects) if (strictlyInside(mid, r) && !(inside(from, r) && near(a, from)) && !(inside(to, r) && near(b, to))) return Infinity;
     const len = Math.abs(b.x - a.x) + Math.abs(b.y - a.y);
     // running along an existing wire would short onto it
     const overlap = d < 2 ? onRun(obs.hRuns.get(key(a.y)), mid.x) : onRun(obs.vRuns.get(key(a.x)), mid.y);
@@ -188,7 +264,6 @@ export function routeLeg(obs: RouteObstacles, from: Point, to: Point, opts: Rout
   const POSTURE = 0.25 * g;
   const PIN_DIR = 3 * g;
   const pDir = dirIndex(opts.prevDir);
-  const reverse = (d: number) => d ^ 1;
 
   const N = W * H * 4;
   const best = new Float64Array(N).fill(Infinity);
@@ -242,7 +317,7 @@ export function routeLeg(obs: RouteObstacles, from: Point, to: Point, opts: Rout
     if (i < 0 || j < 0 || i >= W || j >= H) continue;
     const c = j * W + i;
     if (blocked[c] && c !== endCell) continue;
-    let cost = stepCost(from, at(c), d);
+    let cost = stepCost(startCell, c, from, at(c), d);
     if (!isFinite(cost)) continue;
     if ((d < 2) !== opts.hFirst) cost += POSTURE;
     if (sDir >= 0 && d !== sDir) cost += PIN_DIR;
@@ -275,7 +350,7 @@ export function routeLeg(obs: RouteObstacles, from: Point, to: Point, opts: Rout
       if (i < 0 || j < 0 || i >= W || j >= H) continue;
       const n = j * W + i;
       if (blocked[n] && n !== endCell) continue;
-      let cost = stepCost(at(c), at(n), nd);
+      let cost = stepCost(c, n, at(c), at(n), nd);
       if (!isFinite(cost)) continue;
       if (nd !== d) cost += BEND;
       if (n === endCell && eDir >= 0 && nd !== reverse(eDir)) cost += PIN_DIR;

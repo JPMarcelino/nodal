@@ -11,9 +11,9 @@ import { dragRotation, fromShapeFrame, HANDLE_ROT_KINDS, rectCentre, resizeInFra
 import { getSymbol, instanceSymbol } from '../model/registry';
 import { gridScale, scaleStep } from '../model/symbols/scale';
 import type { CircuitDoc, ComponentItem, Endpoint, GridStyle, Item, LabelSide, Point, Rect, ShapeItem, ShapeKind, Tool, WireItem, WireStyle } from '../model/types';
-import { buildWirePath, endpointInfo, hitWire, moveWireNode, projectAlong, snapOnSegment, wireStyle, wireStyleFor } from '../model/wires';
+import { buildWirePath, endpointInfo, hitWire, moveWireNode, projectAlong, snapOnSegment, unfoldSelfOverlaps, wireStyle, wireStyleFor } from '../model/wires';
 import { computeNets, netOfWire } from '../model/netlist';
-import { buildAngledPreview, buildWirePreview, commitWire as commitWireDoc, moveWireSegment, reconnectWireEnd, wireRouter } from '../model/wireCommit';
+import { buildAngledPreview, buildWirePreview, commitWire as commitWireDoc, moveWireSegment, reconnectWireEnd, sameWireTarget, wireRouter } from '../model/wireCommit';
 import { routeObstacles } from '../model/route';
 import { runAreaExport } from '../io/fileActions';
 import { importDroppedFiles } from '../io/importFiles';
@@ -88,18 +88,18 @@ type Gesture =
   /** `pick`: a click without a drag selects this item instead (the next one down under the pointer). */
   | { kind: 'segment'; wire: string; seg: number; base: Point[]; start: Point; moved: boolean; pick?: string }
   | { kind: 'endpoint'; wire: string; end: 'a' | 'b'; cur: Target; moved: boolean }
-  | { kind: 'node'; wire: string; idx: number; base: Point[]; cur: Point; free: boolean; moved: boolean }
+  | { kind: 'node'; wire: string; idx: number; base: Point[]; start: Point; grab: Point; cur: Point; free: boolean; moved: boolean }
   /** Lines and arrows: `glueA` / `glueB` are what the start / end would be glued to. */
   | { kind: 'shape'; shape: ShapeKind; start: Point; cur: Point; preset?: string; glueA?: GlueHit | null; glueB?: GlueHit | null }
   /** Dragging a selected connector's end (re-gluing it to what it is dropped on) or bend `idx`. */
-  | { kind: 'conn'; id: string; part: 'start' | 'end' | 'bend'; idx: number; moved: boolean; glue: GlueHit | null }
+  | { kind: 'conn'; id: string; part: 'start' | 'end' | 'bend'; idx: number; start: Point; grab: Point; moved: boolean; glue: GlueHit | null }
   /**
    * Edit points on a polygon / path: dragging node `idx`, one of its handles
    * (`in` / `out`; Alt breaks a smooth pair), or the stretch from node `idx`
    * to the next one (`edge`). `click`: where on that stretch a click without a
    * drag adds a node.
    */
-  | { kind: 'polyPart'; id: string; base: PathNode[]; idx: number; part: 'node' | 'edge' | 'in' | 'out'; start: Point; moved: boolean; click?: { seg: number; t: number } }
+  | { kind: 'polyPart'; id: string; base: PathNode[]; idx: number; part: 'node' | 'edge' | 'in' | 'out'; start: Point; grab?: Point; moved: boolean; click?: { seg: number; t: number } }
   /** Polygon being clicked out corner by corner; it closes when a click lands back on the first corner. */
   | { kind: 'polygon'; pts: Point[]; cur: Point }
   /**
@@ -885,7 +885,8 @@ export function Canvas() {
           return;
         }
         beginGesture();
-        setGesture({ kind: 'polyPart', id: pp.id, base: pp.nodes, idx: pp.idx, part: 'node', start: w, moved: false });
+        const anchor = pp.nodes[pp.idx];
+        setGesture({ kind: 'polyPart', id: pp.id, base: pp.nodes, idx: pp.idx, part: 'node', start: w, grab: { x: anchor.x - w.x, y: anchor.y - w.y }, moved: false });
         return;
       }
       if (pp.part === 'mid' || isDouble || e.altKey) {
@@ -935,7 +936,8 @@ export function Canvas() {
         return;
       }
       beginGesture();
-      setGesture({ kind: 'node', wire: n.wire, idx: n.idx, base: n.pts, cur: n.pts[n.idx], free: false, moved: false });
+      const basePt = n.pts[n.idx];
+      setGesture({ kind: 'node', wire: n.wire, idx: n.idx, base: n.pts, start: w, grab: { x: basePt.x - w.x, y: basePt.y - w.y }, cur: basePt, free: false, moved: false });
       return;
     }
     const hit = hitItem(w);
@@ -949,7 +951,7 @@ export function Canvas() {
         const at = sp(h.pt);
         const base = [...pts.slice(0, h.seg + 1), at, ...pts.slice(h.seg + 1)];
         beginGesture();
-        setGesture({ kind: 'node', wire: item.id, idx: h.seg + 1, base, cur: at, free: true, moved: false });
+        setGesture({ kind: 'node', wire: item.id, idx: h.seg + 1, base, start: w, grab: { x: at.x - w.x, y: at.y - w.y }, cur: at, free: true, moved: false });
         return;
       }
     }
@@ -966,7 +968,7 @@ export function Canvas() {
   const applyNode = (d: CircuitDoc, g: Extract<Gesture, { kind: 'node' }>) => {
     const wire = d.items[g.wire] as WireItem | undefined;
     if (!wire) return;
-    wire.pts = moveWireNode(g.base, g.idx, g.cur, g.free || wire.routing === 'straight').slice(1, -1);
+    wire.pts = unfoldSelfOverlaps(moveWireNode(g.base, g.idx, g.cur, g.free || wire.routing === 'straight')).slice(1, -1);
   };
 
   /* ------------------------- wire commit ------------------------- */
@@ -1644,10 +1646,10 @@ export function Canvas() {
           s.pts = [...(s.pts ?? []).slice(0, ch.idx), { x: Math.round(ch.p.x), y: Math.round(ch.p.y) }, ...(s.pts ?? []).slice(ch.idx)];
           if (bow) s.route = 'curved';
         });
-        setGesture({ kind: 'conn', id, part: 'bend', idx: ch.idx, moved: true, glue: null });
+        setGesture({ kind: 'conn', id, part: 'bend', idx: ch.idx, start: w, grab: { x: 0, y: 0 }, moved: true, glue: null });
         return;
       }
-      setGesture({ kind: 'conn', id, part: ch.part, idx: ch.idx, moved: false, glue: null });
+      setGesture({ kind: 'conn', id, part: ch.part, idx: ch.idx, start: w, grab: { x: ch.p.x - w.x, y: ch.p.y - w.y }, moved: false, glue: null });
       return;
     }
     if (singleShape && !singleShape.locked && !readOnly()) {
@@ -2007,8 +2009,10 @@ export function Canvas() {
         break;
       }
       case 'node': {
+        if (!g.moved && dist(w, g.start) < 2 / S().view.zoom) break;
         if (!g.moved) set({ wirePart: null });
-        const next = { ...g, cur: sp(w), free: e.altKey, moved: true };
+        const cur = sp({ x: w.x + g.grab.x, y: w.y + g.grab.y });
+        const next = { ...g, cur, free: e.altKey, moved: true };
         gestureUpdate((d) => applyNode(d as CircuitDoc, next));
         setGesture(next);
         break;
@@ -2050,9 +2054,10 @@ export function Canvas() {
         break;
       }
       case 'conn': {
-        // Alt: off the grid and without gluing
-        const p = e.altKey ? w : sp(w);
         if (g.part === 'bend') {
+          if (!g.moved && dist(w, g.start) < 2 / S().view.zoom) break;
+          const raw = { x: w.x + g.grab.x, y: w.y + g.grab.y };
+          const p = e.altKey ? raw : sp(raw);
           gestureUpdate((d) => {
             const s = d.items[g.id] as ShapeItem;
             if (s.pts?.[g.idx]) s.pts[g.idx] = p;
@@ -2060,6 +2065,8 @@ export function Canvas() {
           if (!g.moved) setGesture({ ...g, moved: true });
           break;
         }
+        // Alt: off the grid and without gluing
+        const p = e.altKey ? w : sp(w);
         const glue = glueAt(w, e.altKey, g.id);
         const at = glue && isFixed(glue.attach) ? glue.pt : p;
         gestureUpdate((d, base) => {
@@ -2095,8 +2102,10 @@ export function Canvas() {
             d = { x: snap(w.x - g.start.x, step), y: snap(w.y - g.start.y, step) };
             if (e.shiftKey) Math.abs(d.x) > Math.abs(d.y) ? (d.y = 0) : (d.x = 0);
           } else {
+            if (!g.moved && dist(w, g.start) < 2 / S().view.zoom) return;
             const prev = g.base[(g.idx - 1 + g.base.length) % g.base.length];
-            let p = e.altKey ? { x: Math.round(w.x), y: Math.round(w.y) } : sp(w);
+            const raw = g.grab ? { x: w.x + g.grab.x, y: w.y + g.grab.y } : w;
+            let p = e.altKey ? { x: Math.round(raw.x), y: Math.round(raw.y) } : sp(raw);
             if (e.shiftKey) p = constrain45(prev, p);
             d = { x: p.x - g.base[g.idx].x, y: p.y - g.base[g.idx].y };
           }
@@ -2375,7 +2384,7 @@ export function Canvas() {
       case 'wire':
         if (g.fromDrag && g.dragging) {
           const t = findTarget(w);
-          const moved = dist(g.start.pt, t.pt) >= grid;
+          const moved = dist(g.start.pt, t.pt) >= grid || (t.kind !== 'grid' && !sameWireTarget(g.start, t) && !eq(g.start.pt, t.pt));
           if (moved) {
             commitWire(g, t);
             setGesture(null);

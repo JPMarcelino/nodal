@@ -3,7 +3,34 @@ import { uid } from './doc';
 import { eq, simplify } from './geometry';
 import { cleanup, splitWire } from './ops';
 import type { CircuitDoc, Endpoint, Point, WireItem } from './types';
-import { wirePolyline } from './wires';
+import { pointAlong, projectAlong, wirePolyline } from './wires';
+
+const LABEL_FIELDS = ['label', 'labelAt', 'labelSide', 'labelHidden', 'labelStyle'] as const;
+
+function clearLabel(w: WireItem) {
+  for (const k of LABEL_FIELDS) delete w[k];
+}
+
+function copyLabel(src: Partial<WireItem>, dst: WireItem, spot: Point | null, dstPoly: Point[]) {
+  for (const k of LABEL_FIELDS) {
+    if (src[k] !== undefined) (dst as unknown as Record<string, unknown>)[k] = src[k];
+    else delete dst[k];
+  }
+  if (spot && src.labelAt !== undefined) {
+    const pr = projectAlong(dstPoly, spot);
+    if (pr) dst.labelAt = pr.t;
+  }
+}
+
+/** Whether absorbing `cut` completely into `other` would lose a distinct net name, style, hop layer or group. */
+function preservesMetadataOnAbsorb(cut: WireItem, other: WireItem): boolean {
+  const named = (x: WireItem) => (x.label ?? '').trim();
+  if (named(cut) && named(other) && named(cut) !== named(other)) return false;
+  if ((cut.hopLayer ?? 0) !== (other.hopLayer ?? 0)) return false;
+  if ((cut.group ?? null) !== (other.group ?? null)) return false;
+  if (JSON.stringify(cut.style ?? null) !== JSON.stringify(other.style ?? null)) return false;
+  return true;
+}
 
 /*
  * Two wires never run on top of each other: where an edit leaves part of a
@@ -58,8 +85,18 @@ function findOverlap(doc: CircuitDoc, changed: Set<string>): Overlap | null {
       for (let i = 0; i < pw.length - 1; i++) {
         for (let j = 0; j < po.length - 1; j++) {
           const hit = segOverlap(pw[i], pw[i + 1], po[j], po[j + 1]);
+          if (!hit) continue;
           // when both changed, the later one gives way
-          if (hit) return changed.has(o.id) && o.id > w.id ? { wire: o.id, seg: j, ...orient(po[j], po[j + 1], hit), other: w.id } : { wire: w.id, seg: i, p: hit[0], q: hit[1], other: o.id };
+          const cand =
+            changed.has(o.id) && o.id > w.id
+              ? { wire: o.id, seg: j, ...orient(po[j], po[j + 1], hit), other: w.id }
+              : { wire: w.id, seg: i, p: hit[0], q: hit[1], other: o.id };
+          const cutW = doc.items[cand.wire] as WireItem;
+          const otherW = doc.items[cand.other] as WireItem;
+          const cutPoly = polys.get(cand.wire)!;
+          const fullCover = cutPoly.length === 2 && cand.seg === 0 && eq(cutPoly[0], cand.p) && eq(cutPoly[1], cand.q);
+          if (fullCover && !preservesMetadataOnAbsorb(cutW, otherW)) continue;
+          return cand;
         }
       }
     }
@@ -127,27 +164,59 @@ const piecesOf = (doc: CircuitDoc, id: string, before: Set<string>) => [id, ...O
 function resolve(doc: CircuitDoc, o: Overlap, changed: Set<string>) {
   const w = doc.items[o.wire] as WireItem;
   const full = wirePolyline(doc, w);
+  const savedLabel = w.label ? { label: w.label, labelAt: w.labelAt, labelSide: w.labelSide, labelHidden: w.labelHidden, labelStyle: w.labelStyle } : null;
+  const labelSpot = savedLabel && w.labelAt !== undefined ? pointAlong(full, w.labelAt)?.pt ?? null : null;
   const startsAtP = eq(full[0], o.p) && o.seg === 0;
   const endsAtQ = eq(full[full.length - 1], o.q) && o.seg === full.length - 2;
-  const before = startsAtP ? null : [...full.slice(0, o.seg + 1), o.p];
-  const after = endsAtQ ? null : [o.q, ...full.slice(o.seg + 1)];
+  const beforeRaw = startsAtP ? null : [...full.slice(0, o.seg + 1), o.p];
+  const afterRaw = endsAtQ ? null : [o.q, ...full.slice(o.seg + 1)];
+  const before = beforeRaw ? simplify(beforeRaw) : null;
+  const after = afterRaw ? simplify(afterRaw) : null;
+  const hasBefore = !!before && before.length >= 2;
+  const hasAfter = !!after && after.length >= 2;
   const known = new Set(Object.keys(doc.items));
   const epP = connectionAt(doc, o.p, piecesOf(doc, o.other, known), startsAtP ? w.a : null);
   const epQ = connectionAt(doc, o.q, piecesOf(doc, o.other, known), endsAtQ ? w.b : null);
   const origB = w.b;
-  if (before && simplify(before).length >= 2) {
+  if (hasBefore) {
     w.b = epP;
-    w.pts = simplify(before).slice(1, -1);
-    if (after && simplify(after).length >= 2) {
-      const w2: WireItem = { ...(JSON.parse(JSON.stringify(w)) as WireItem), id: uid('w'), a: epQ, b: origB, pts: simplify(after).slice(1, -1) };
-      delete w2.label;
+    w.pts = before!.slice(1, -1);
+    if (hasAfter) {
+      const w2: WireItem = { ...(JSON.parse(JSON.stringify(w)) as WireItem), id: uid('w'), a: epQ, b: origB, pts: after!.slice(1, -1) };
+      clearLabel(w2);
+      if (savedLabel && labelSpot) {
+        const dBefore = projectAlong(before!, labelSpot)?.d ?? Infinity;
+        const dAfter = projectAlong(after!, labelSpot)?.d ?? Infinity;
+        if (dAfter < dBefore) {
+          clearLabel(w);
+          copyLabel(savedLabel, w2, labelSpot, after!);
+        } else {
+          copyLabel(savedLabel, w, labelSpot, before!);
+        }
+      }
       doc.items[w2.id] = w2;
       changed.add(w2.id);
+    } else if (savedLabel && labelSpot) {
+      copyLabel(savedLabel, w, labelSpot, before!);
     }
-  } else if (after && simplify(after).length >= 2) {
+  } else if (hasAfter) {
     w.a = epQ;
-    w.pts = simplify(after).slice(1, -1);
+    w.pts = after!.slice(1, -1);
+    if (savedLabel && labelSpot) copyLabel(savedLabel, w, labelSpot, after!);
   } else {
+    // entire wire absorbed: hand its label to an unlabelled piece of the absorbing run
+    if (savedLabel) {
+      let best: { target: WireItem; poly: Point[]; d: number } | null = null;
+      for (const id of piecesOf(doc, o.other, known)) {
+        const piece = doc.items[id];
+        if (piece?.type !== 'wire' || piece.label) continue;
+        const poly = wirePolyline(doc, piece);
+        if (poly.length < 2) continue;
+        const d = labelSpot ? projectAlong(poly, labelSpot)?.d ?? Infinity : 0;
+        if (!best || d < best.d) best = { target: piece, poly, d };
+      }
+      if (best) copyLabel(savedLabel, best.target, labelSpot, best.poly);
+    }
     delete doc.items[w.id];
   }
 }
