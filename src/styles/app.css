@@ -6728,9 +6728,31 @@ body {
 
 .page-tabs {
   display: flex;
+  flex: 0 1 auto;
   min-width: 0;
   overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
   scrollbar-width: none;
+}
+
+.page-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.page-tabs.fade-left {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 22px);
+  mask-image: linear-gradient(to right, transparent, #000 22px);
+}
+
+.page-tabs.fade-right {
+  -webkit-mask-image: linear-gradient(to left, transparent, #000 22px);
+  mask-image: linear-gradient(to left, transparent, #000 22px);
+}
+
+.page-tabs.fade-left.fade-right {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 22px, #000 calc(100% - 22px), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 22px, #000 calc(100% - 22px), transparent);
 }
 
 .page-tab {
@@ -6742,7 +6764,6 @@ body {
   white-space: nowrap;
   color: var(--text-dim);
   border-top: 2px solid transparent;
-  margin-top: -1px;
 }
 
 .page-tab:hover {
@@ -6776,17 +6797,31 @@ input.page-rename {
   border-radius: 5px;
 }
 
-.page-add {
+.page-nav {
+  flex: none;
+  display: flex;
+  align-items: stretch;
+  border-left: 1px solid var(--border);
+  margin-left: 2px;
+  padding-left: 2px;
+}
+
+.page-bar-btn {
   flex: none;
   display: grid;
   place-items: center;
-  width: 28px;
+  width: 26px;
   color: var(--text-dim);
 }
 
-.page-add:hover {
+.page-bar-btn:hover:not(:disabled),
+.page-bar-btn.open {
   color: var(--text);
   background: var(--panel-2);
+}
+
+.page-add {
+  width: 28px;
 }
 
 .page-menu.dropdown {
@@ -6798,6 +6833,42 @@ input.page-rename {
 .page-menu .dropdown-item:disabled {
   opacity: 0.45;
   pointer-events: none;
+}
+
+.page-picker.dropdown {
+  position: fixed;
+  top: auto;
+  left: auto;
+  min-width: 190px;
+  max-width: min(280px, calc(100vw - 16px));
+  max-height: min(360px, calc(100vh - 70px));
+}
+
+.page-picker-item {
+  gap: 12px;
+}
+
+.page-picker-item.active {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.page-picker-label {
+  min-width: 0;
+  flex: 1;
+}
+
+.page-picker-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.page-picker-num {
+  flex: none;
+  font-size: 0.82em;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
 }
 
 body.is-presenting .page-bar {
