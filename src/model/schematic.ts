@@ -1,4 +1,4 @@
-import { makeComponent, makeShape, uid } from './doc';
+import { makeComponent, makeShape, uid, applyPartLabels } from './doc';
 import { instanceSymbol } from './registry';
 import { measureTextShape } from './shapeText';
 import type { CircuitDoc, Endpoint, Point } from './types';
@@ -65,9 +65,7 @@ export function drawSchematic(doc: CircuitDoc, p: Record<string, unknown>) {
     if (Math.hypot(dx, dy) <= Math.hypot(v.x - u.x, v.y - u.y)) throw Error(`${ref}: increase step or space nodes farther apart`);
     c.x = (a.x + b.x - u.x - v.x) / 2;
     c.y = (a.y + b.y - u.y - v.y) / 2;
-    c.ref = ref;
-    c.showRef = p.showRefs !== false;
-    if (value != null) { c.value = String(value); c.showValue = !!c.value; }
+    applyPartLabels(c, { ref, value, showRef: p.showRefs !== false });
     doc.items[c.id] = c;
     parts.set(ref, c.id);
     wire(free(a), { kind: 'port', comp: c.id, port: first.id });

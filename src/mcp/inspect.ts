@@ -38,6 +38,7 @@ export function partView(doc: CircuitDoc, c: ComponentItem, pinNets?: Map<string
   }
   return {
     ref: c.ref,
+    ...(c.autoRef ? { autoRef: true } : {}),
     id: c.id,
     symbol: c.symbol,
     ...(c.value ? { value: c.value } : {}),

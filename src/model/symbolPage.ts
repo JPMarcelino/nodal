@@ -47,6 +47,7 @@ export function nextPinName(doc: Pick<CircuitDoc, 'items'>): string {
 export function makePin(doc: CircuitDoc, p: Point, name = nextPinName(doc)): ComponentItem {
   const c = makeComponent(doc, PIN_SYMBOL, p.x, p.y);
   c.ref = name;
+  delete c.autoRef;
   c.showRef = true;
   c.showValue = false;
   return c;

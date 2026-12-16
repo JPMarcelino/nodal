@@ -1,6 +1,6 @@
 import { current, type Draft } from 'immer';
 import { makeAnchor, nextStep } from '../model/callout';
-import { docBounds, itemBounds, makeComponent, makeShape, uid } from '../model/doc';
+import { docBounds, itemBounds, makeComponent, makeShape, uid, applyPartLabels } from '../model/doc';
 import { eq, projectOnSegment, snap } from '../model/geometry';
 import { getPreset, makePresetShape, SHAPE_PRESETS } from '../model/shapePresets';
 import { measureTextShape } from '../model/shapeText';
@@ -186,13 +186,8 @@ const place: Op = (tx, p) => {
   let id = '';
   tx.edit(page, (d) => {
     const c = makeComponent(d as CircuitDoc, symbol, at.x, at.y, rot, !!(p.flip ?? p.flipX));
-    if (p.ref !== undefined) c.ref = String(p.ref);
-    if (p.value !== undefined) {
-      c.value = String(p.value);
-      if (c.value) c.showValue = true;
-    }
-    if (p.showValue !== undefined) c.showValue = !!p.showValue;
-    if (p.showRef !== undefined) c.showRef = !!p.showRef;
+    applyPartLabels(c, p);
+    if (p.showRef === undefined && def.hideLabels) c.showRef = false;
     if (p.props && typeof p.props === 'object') c.props = { ...c.props, ...Object.fromEntries(Object.entries(p.props as P).map(([k, v]) => [k, String(v)])) };
     for (const k of ['color', 'fill', 'lineWidth', 'scale', 'labelColor'] as const) if (p[k] !== undefined) (c as P)[k] = p[k];
     d.items[c.id] = c;
@@ -508,6 +503,7 @@ const update: Op = (tx, p) => {
     for (const id of these) {
       const it = d.items[id] as P;
       for (const [k, v] of Object.entries(patch)) {
+        if (it.type === 'component' && (k === 'ref' || k === 'value')) continue;
         if (k === 'rot' && it.type === 'component') it.rot = rotOf(v);
         else if ((k === 'flip' || k === 'flipX') && it.type === 'component') {
           if (v) it.flipX = true;
@@ -517,9 +513,9 @@ const update: Op = (tx, p) => {
         else if (k === 'props' && v && typeof v === 'object') it.props = { ...(it.props ?? {}), ...Object.fromEntries(Object.entries(v as P).map(([pk, pv]) => [pk, String(pv)])) };
         else if (NESTED.has(k) && v && typeof v === 'object' && !Array.isArray(v) && it[k] && typeof it[k] === 'object') it[k] = { ...it[k], ...v };
         else it[k] = v;
-        if (k === 'value' && it.type === 'component' && v) it.showValue = it.showValue || patch.showValue === undefined;
       }
-      for (const k of unset) if (!LOCKED.has(k)) delete it[k];
+      if (it.type === 'component') applyPartLabels(it as ComponentItem, patch, unset);
+      for (const k of unset) if (!LOCKED.has(k) && !(it.type === 'component' && (k === 'ref' || k === 'value'))) delete it[k];
     }
     followParts(base, d as CircuitDoc, new Set(these));
   });

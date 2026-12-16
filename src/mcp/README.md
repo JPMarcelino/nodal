@@ -92,8 +92,10 @@ the symbol. Use aligned endpoints and a corner node for each bend. The default
 ground symbol below them. `labels` maps nodes to free-text captions.
 Use `place` and `connect` for multi-pin symbols or custom routing.
 
-New drawings hide instance names and values. Add
-`{"op":"visibility","refs":true,"values":true}` to reveal them across the document.
+Omit `ref` and `value` to draw an unlabelled part. Its generated reference still
+works for wiring. Supplying a name or value displays it. Use `showRef:false`
+for a named wiring handle without a caption, or
+`{"op":"visibility","refs":false,"values":false}` to hide labels across the document.
 Electrical checks are optional. Request `electrical:true` in build or inspect,
 or use `circuit_check` for a full report.
 

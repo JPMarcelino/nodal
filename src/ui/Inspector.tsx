@@ -43,7 +43,7 @@ import { getSymbol, stateSymbol } from '../model/registry';
 import { gridScale } from '../model/symbols/scale';
 import type { CircuitDoc, ConnectorRoute, ComponentItem, JunctionItem, LabelSide, LabelSpotName, LabelStyle, SymbolDef, DocSettings, HeadKind, SheetSettings, SheetSize, ShapeItem, WireItem, WireStyle } from '../model/types';
 import { SHEET_SIZES, centredSheet, sheetOf, todayText } from '../model/sheet';
-import { GRID_STYLES, GRID_STYLE_NAMES, SHAPE_DEFAULTS, SHAPE_TOOLS, docBounds, selectedGroup, type ShapeTool, type ShapeToolStyle } from '../model/doc';
+import { GRID_STYLES, GRID_STYLE_NAMES, SHAPE_DEFAULTS, SHAPE_TOOLS, docBounds, selectedGroup, type ShapeTool, type ShapeToolStyle, writePartLabel, labelsShown } from '../model/doc';
 import { scaleItems, selectionPivot } from '../model/ops';
 import { normDeg, ROT_KINDS, setShapeSize, shapeRot } from '../model/rotation';
 import { detachConnector } from '../model/connectors';
@@ -641,7 +641,8 @@ function LabelSection({ c, def }: { c: ComponentItem; def: SymbolDef }) {
   const rot = st.rotate ?? 0;
   const advanced = [st.opacity, st.rotate, st.backdrop, st.prefix, st.suffix, off.x || undefined, off.y || undefined].filter((v) => v !== undefined).length;
   const spotName = SPOTS.find((o) => o.value === (c.labelSpot ?? ''))!.label;
-  const shownNames = def.valueIsLabel ? (c.showValue ? 'shown' : 'hidden') : [c.showRef && 'name', c.showValue && 'value'].filter(Boolean).join(' + ') || 'hidden';
+  const shown = labelsShown(docSettings, c, def);
+  const shownNames = def.valueIsLabel ? (shown.value ? 'shown' : 'hidden') : [shown.ref && 'name', shown.value && 'value'].filter(Boolean).join(' + ') || 'hidden';
   return (
     <Section
       title="Labels"
@@ -666,8 +667,8 @@ function LabelSection({ c, def }: { c: ComponentItem; def: SymbolDef }) {
         <>
           <Field label="Show" hint={refOff || valueOff ? HIDDEN_HINT : undefined}>
             <span className="row-gap wrap">
-              <Toggle checked={c.showRef} disabled={refOff} onChange={(v) => upd((x) => (x.showRef = v))} label="Name" />
-              <Toggle checked={c.showValue} disabled={valueOff} onChange={(v) => upd((x) => (x.showValue = v))} label="Value" />
+              <Toggle checked={shown.ref} disabled={refOff || !!c.autoRef || !c.ref} onChange={(v) => upd((x) => (x.showRef = v))} label="Name" />
+              <Toggle checked={shown.value} disabled={valueOff || !c.value} onChange={(v) => upd((x) => (x.showValue = v))} label="Value" />
             </span>
             {(refOff || valueOff) && <span className="muted small">{HIDDEN_HINT}</span>}
           </Field>
@@ -698,7 +699,7 @@ function LabelSection({ c, def }: { c: ComponentItem; def: SymbolDef }) {
             {(['ref', 'value'] as const).map((w) => (
               <button key={w} type="button" role="tab" aria-selected={tab === w} className={tab === w ? 'active' : ''} onClick={() => setTab(w)}>
                 <span className="label-tab-name">{w === 'ref' ? 'Name' : 'Value'}</span>
-                <span className="label-tab-text">{(w === 'ref' ? c.ref : c.value) || '—'}</span>
+                <span className="label-tab-text">{(w === 'ref' ? (c.autoRef ? '' : c.ref) : c.value) || '—'}</span>
               </button>
             ))}
           </div>
@@ -756,22 +757,22 @@ function ComponentPanel({ c }: { c: ComponentItem }) {
           <SymbolPreview def={stateSymbol(def, c)} size={64} ports />
         </div>
         <div>
-          <div className="comp-title">{def.valueIsLabel ? c.value : c.ref}</div>
-          <div className="comp-sub">{def.name}</div>
+          <div className="comp-title">{def.valueIsLabel ? c.value : c.autoRef ? def.name : c.ref}</div>
+          {(!c.autoRef || def.valueIsLabel) && <div className="comp-sub">{def.name}</div>}
           <button className="link-btn" onClick={() => openSymbolEditor({ editing: def.id })}>
             <Pencil size={11} /> {def.custom ? 'Edit symbol' : 'Customise symbol'}
           </button>
         </div>
       </div>
       <ArrangeBar count={1} />
-      <Section title="Properties" defaultOpen summary={[!def.valueIsLabel && c.ref, c.value].filter(Boolean).join(' · ')}>
+      <Section title="Properties" defaultOpen summary={[!def.valueIsLabel && !c.autoRef && c.ref, c.value].filter(Boolean).join(' · ')}>
         {!def.valueIsLabel && (
           <Field label="Name">
-            <TextInput value={c.ref} onChange={(v) => upd((x) => (x.ref = v))} />
+            <TextInput value={c.autoRef ? '' : c.ref} onChange={(v) => upd((x) => writePartLabel(x, 'ref', v))} />
           </Field>
         )}
         <Field label={def.valueIsLabel ? 'Net name' : 'Value'} hint="Supports maths, e.g. $R_{load}$ or $\SI{10}{\kilo\ohm}$">
-          <TextInput value={c.value} math focusKey="value" onChange={(v) => upd((x) => (x.value = v))} />
+          <TextInput value={c.value} math focusKey="value" onChange={(v) => upd((x) => writePartLabel(x, 'value', v))} />
         </Field>
         {(def.fields ?? []).map((f) => (
           <Field key={f.key} label={f.label}>

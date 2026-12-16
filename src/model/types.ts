@@ -130,6 +130,8 @@ export interface ComponentItem extends ItemBase {
   /** Draws a switch closed (its symbol's `closedPrims`). */
   closed?: boolean;
   ref: string;
+  /** Generated wiring handle only, until someone supplies a display name. */
+  autoRef?: boolean;
   value: string;
   props: Record<string, string>;
   showRef: boolean;

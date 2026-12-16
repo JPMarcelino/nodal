@@ -86,6 +86,7 @@ describe('BOM and KiCad export', () => {
     const doc = createDoc();
     const a = place(doc, 'resistor', 0, 0);
     const b = place(doc, 'capacitor', 200, 0);
+    a.value = '10kΩ';
     a.props.footprint = 'Resistor_SMD:R_0603';
     wire(doc, a, '2', b, '1');
     const out = toKicadNetlist(doc);

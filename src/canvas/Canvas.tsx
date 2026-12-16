@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { measureRich } from '../model/richText';
 import { measureTextShape, textFaceStyle, textSize, textWeight } from '../model/shapeText';
-import { attachedWires, drawOrderCached, groupMembers, groupTags, itemBounds, labelsShown, makeShape, selectedGroup } from '../model/doc';
+import { attachedWires, drawOrderCached, groupMembers, groupTags, itemBounds, labelsShown, makeShape, selectedGroup, writePartLabel } from '../model/doc';
 import { withContents } from '../model/containers';
 import { getPreset, makePresetShape } from '../model/shapePresets';
 import { PresetShape } from './PresetShape';
@@ -2677,7 +2677,7 @@ export function Canvas() {
         ref: ghostOf.symbol === PIN_SYMBOL ? nextPinName(doc) : getSymbol(doc, ghostOf.symbol).prefix + '?',
         value: getSymbol(doc, ghostOf.symbol).value ?? '',
         props: {},
-        showRef: !getSymbol(doc, ghostOf.symbol).hideLabels,
+        showRef: ghostOf.symbol === PIN_SYMBOL,
         showValue: !!getSymbol(doc, ghostOf.symbol).valueIsLabel,
       }
     : null;
@@ -3671,7 +3671,7 @@ function LabelEditor({ id, which, onDone }: { id: string; which: 'ref' | 'value'
     if (done.current) return;
     done.current = true;
     const text = value.trim() ? value : '';
-    if (text !== c[which]) mutate((d) => void ((d.items[id] as ComponentItem)[which] = text));
+    if (text !== c[which]) mutate((d) => writePartLabel(d.items[id] as ComponentItem, which, text));
     onDone();
   };
   return (

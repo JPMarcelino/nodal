@@ -10,7 +10,7 @@ import { canConvertToPath, convertToPath } from '../model/path';
 import { resolveConnector } from '../model/connectors';
 import { listVersions, saveVersion } from '../io/versionStore';
 import { calloutAnchor, makeAnchor, nextStep } from '../model/callout';
-import { createDoc, docBounds, itemBounds, makeComponent, makeShape, migrateItems, normalizeDoc, safeColour, uid } from '../model/doc';
+import { createDoc, docBounds, itemBounds, makeComponent, makeShape, migrateItems, normalizeDoc, safeColour, uid, applyPartLabels } from '../model/doc';
 import { runErc, splitIgnored } from '../model/erc';
 import { selectionToDrawing, replaceWithInstance } from '../model/fromSelection';
 import { eq, projectOnSegment } from '../model/geometry';
@@ -301,13 +301,9 @@ function placeOne(d: Draft<CircuitDoc>, p: P): ComponentItem {
   const rot = rotOf(p.rot);
   const at = p.beside ? besideSpot(d, symbol, rot, !!p.flipX, p.beside) : p.at ? pt(p.at, 'at') : { x: num(p.x ?? 0, 'x'), y: num(p.y ?? 0, 'y') };
   const c = makeComponent(d as CircuitDoc, symbol, at.x, at.y, rot, !!p.flipX);
-  if (p.ref !== undefined) c.ref = String(p.ref);
-  if (p.value !== undefined) c.value = String(p.value);
+  applyPartLabels(c, p);
+  if (p.showRef === undefined && getSymbol(d as CircuitDoc, symbol).hideLabels) c.showRef = false;
   if (p.props && typeof p.props === 'object') c.props = { ...c.props, ...Object.fromEntries(Object.entries(p.props).map(([k, v]) => [k, String(v)])) };
-  if (p.showRef !== undefined) c.showRef = !!p.showRef;
-  if (p.showValue !== undefined) c.showValue = !!p.showValue;
-  // a value given is meant to be seen
-  else if (p.value !== undefined && String(p.value)) c.showValue = true;
   const style = { ...(p.style ?? {}) };
   for (const k of COMPONENT_STYLE) if (p[k] !== undefined && style[k] === undefined) style[k] = p[k];
   for (const k of COMPONENT_STYLE) if (style[k] !== undefined) (c as any)[k] = style[k];
@@ -529,6 +525,11 @@ function rawItem(d: Draft<CircuitDoc>, raw: P, i: number): Item {
     case 'component': {
       bringSymbol(d, String(need(raw.symbol, `items[${i}].symbol`)));
       const c = makeComponent(doc, raw.symbol, num(raw.x ?? 0, 'x'), num(raw.y ?? 0, 'y'), rotOf(raw.rot), !!raw.flipX);
+      if (!raw.autoRef) {
+        applyPartLabels(c, raw);
+        delete rest.ref;
+        delete rest.value;
+      }
       it = Object.assign(c, rest, { rot: c.rot, props: { ...c.props, ...(raw.props ?? {}) } });
       break;
     }
@@ -570,6 +571,7 @@ function patchItem(it: P, patch: P, unset: string[]) {
   for (const [k, v] of Object.entries(patch)) {
     if (k === 'id' || k === 'type') fail('bad_params', `${k} can't be changed`);
     if (k === 'page') fail('bad_params', 'use items.moveToPage to change an item’s page');
+    if (it.type === 'component' && (k === 'ref' || k === 'value')) continue;
     if (k === 'rot' && it.type === 'component') {
       it.rot = rotOf(v);
       continue;
@@ -577,7 +579,8 @@ function patchItem(it: P, patch: P, unset: string[]) {
     if (NESTED.has(k) && v && typeof v === 'object' && !Array.isArray(v) && it[k] && typeof it[k] === 'object') it[k] = { ...it[k], ...v };
     else it[k] = v;
   }
-  for (const k of unset) if (k !== 'id' && k !== 'type') delete it[k];
+  if (it.type === 'component') applyPartLabels(it as ComponentItem, patch, unset);
+  for (const k of unset) if (k !== 'id' && k !== 'type' && !(it.type === 'component' && (k === 'ref' || k === 'value'))) delete it[k];
 }
 
 function readDoc(ctx: Ctx, page?: unknown): CircuitDoc {

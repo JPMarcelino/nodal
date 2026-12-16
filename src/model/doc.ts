@@ -42,8 +42,7 @@ export function createDoc(name = 'Untitled circuit'): CircuitDoc {
     version: 1,
     id: uid('d'),
     name,
-    // Old files without hide switches retain their original label visibility.
-    settings: { ...structuredClone(DEFAULT_SETTINGS), hideRefs: true, hideValues: true },
+    settings: structuredClone(DEFAULT_SETTINGS),
     items: {},
     groups: {},
     symbols: {},
@@ -209,11 +208,11 @@ export function makeComponent(doc: CircuitDoc, symbolId: string, x: number, y: n
     rot,
     flipX,
     ref: nextRef(doc, def.prefix),
-    value: def.value ?? '',
+    autoRef: true,
+    value: def.valueIsLabel || def.hideLabels ? def.value ?? '' : '',
     props,
     showRef: !def.hideLabels,
-    // Let the document switches reveal newly placed parts in one action.
-    showValue: !!def.valueIsLabel || (!def.hideLabels && doc.settings.hideValues !== undefined),
+    showValue: !!def.valueIsLabel || !def.hideLabels,
   };
 }
 
@@ -398,6 +397,35 @@ export function drawOrderCached(doc: CircuitDoc): Map<string, number> {
 }
 
 /** Which of a part's labels are drawn, after the document-wide hide switches. */
-export function labelsShown(settings: Pick<DocSettings, 'hideRefs' | 'hideValues'>, c: Pick<ComponentItem, 'showRef' | 'showValue'>, def: Pick<SymbolDef, 'valueIsLabel'>) {
-  return { ref: c.showRef && !settings.hideRefs, value: c.showValue && (!settings.hideValues || !!def.valueIsLabel) };
+export function labelsShown(settings: Pick<DocSettings, 'hideRefs' | 'hideValues'>, c: Pick<ComponentItem, 'showRef' | 'showValue' | 'autoRef' | 'ref' | 'value'>, def: Pick<SymbolDef, 'valueIsLabel'>) {
+  return {
+    ref: c.showRef && !settings.hideRefs && !c.autoRef && !!c.ref && c.ref !== 'NaN',
+    value: c.showValue && (!settings.hideValues || !!def.valueIsLabel) && !!c.value && c.value !== 'NaN',
+  };
+}
+
+/** Keep an addressable wiring handle when a display name is cleared. */
+export function writePartLabel(c: ComponentItem, key: 'ref' | 'value', input: unknown) {
+  const text = String(input ?? '').trim();
+  const label = text === 'NaN' ? '' : text;
+  if (key === 'ref') {
+    if (label) {
+      c.ref = label;
+      delete c.autoRef;
+      c.showRef = true;
+    } else c.autoRef = true;
+  } else {
+    c.value = label;
+    if (label) c.showValue = true;
+  }
+}
+
+/** Apply API labels in a fixed order so explicit visibility always wins. */
+export function applyPartLabels(c: ComponentItem, patch: Record<string, unknown>, unset: string[] = []) {
+  for (const key of ['ref', 'value'] as const) {
+    if (unset.includes(key)) writePartLabel(c, key, '');
+    else if (patch[key] !== undefined) writePartLabel(c, key, patch[key]);
+  }
+  if (patch.showRef !== undefined) c.showRef = !!patch.showRef;
+  if (patch.showValue !== undefined) c.showValue = !!patch.showValue;
 }

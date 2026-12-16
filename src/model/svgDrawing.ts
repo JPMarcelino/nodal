@@ -91,7 +91,10 @@ export function insertSvgDrawing(doc: CircuitDoc, drawing: SvgDrawing, at: Point
       const c = makeComponent(doc, p.symbol, pos.x, pos.y, p.rot, p.flipX);
       if (p.scale) c.scale = p.scale;
       // keep the drawing's reference unless the circuit already uses it
-      if (p.ref && !refs.has(p.ref)) c.ref = p.ref;
+      if (p.ref && !refs.has(p.ref)) {
+        c.ref = p.ref;
+        delete c.autoRef;
+      }
       refs.add(c.ref);
       doc.items[c.id] = c;
       ids.push(c.id);

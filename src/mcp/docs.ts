@@ -14,9 +14,9 @@ Prioritize the requested picture. Only check electrical correctness if asked. Us
 If any result contains _human_feedback, the human added something: call human_feedback before continuing.`;
 
 export const OPS_DOC = `ops for circuit_build (each {op, ...}; all run as one undoable step, any error rolls back all):
-visibility {refs?:boolean, values?:boolean} document-wide. Both off in new drawings.
+visibility {refs?:boolean, values?:boolean} document-wide. Both on in new drawings. Only supplied refs and values appear. Omit ref to get an invisible wiring handle.
 schematic {nodes:{a:[0,0],b:[1,0],c:[1,1]}, branches:[["a","b","R1","1k"],["b","c","C1","10n"]], grounds:["c"], labels:{b:"OUT"}, step?:160, at?, showRefs?} aligned grid [col,row]. Branch [from,to] wire or [from,to,ref,value,symbol?] two-pin part (infer R,C,L,D,V,LED). Returns $0.parts.R1 and $0.nodes.b.
-place {symbol, ref?, value?, at:[x,y] | beside:{of:"R1", side:right|left|above|below, gap?:40} | pin_at:{pin:"1", at:[x,y]}, rot?, flip?:true|x|y, props?, snap?=true}
+place {symbol, ref?, value?, showRef?, showValue?, at:[x,y] | beside:{of:"R1", side:right|left|above|below, gap?:40} | pin_at:{pin:"1", at:[x,y]}, rot?, flip?:true|x|y, props?, snap?=true}
 connect {from, to, via?:[[x,y]...], angle?: ortho|45|any, route?=true, label?}  ends: "R1.2" | [x,y] (snaps to pin/wire/junction there) | {wire:id, at:[x,y]} | {junction:id}
 net {pins:["R1.2","C1.1","U1.IN"], label?}  joins pins with the shortest wire tree
 rail {pins:["V1.-","C1.2"], symbol?:gnd|vcc|vee|net-label, value?:"+5V", gap?:30}  a rail symbol off each pin, wired

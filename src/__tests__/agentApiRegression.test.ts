@@ -63,3 +63,17 @@ describe('wires.connectMany', () => {
     expect(wireCount()).toBe(1);
   });
 });
+
+it('keeps generated wiring handles invisible until a name is supplied', async () => {
+  const placed = await runCall('components.place', { symbol: 'opamp', x: 0, y: 0 });
+  expect(placed.error).toBeUndefined();
+  const { id } = placed.result as { id: string };
+  expect(store.S().doc.items[id]).toMatchObject({ autoRef: true, ref: 'U1', value: '' });
+  const edit = await runCall('items.update', { ids: [id], patch: { ref: 'U1', value: 'LM358' } });
+  expect(edit.error).toBeUndefined();
+  expect(store.S().doc.items[id]).not.toHaveProperty('autoRef');
+  expect(store.S().doc.items[id]).toMatchObject({ ref: 'U1', showRef: true, value: 'LM358', showValue: true });
+  const clear = await runCall('items.update', { ids: [id], unset: ['ref', 'value'] });
+  expect(clear.error).toBeUndefined();
+  expect(store.S().doc.items[id]).toMatchObject({ autoRef: true, ref: 'U1', value: '' });
+});

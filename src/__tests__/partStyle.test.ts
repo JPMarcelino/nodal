@@ -1,6 +1,6 @@
 import { produce } from 'immer';
 import { describe, expect, it } from 'vitest';
-import { createDoc, labelsShown, normalizeDoc, makeComponent, makeShape } from '../model/doc';
+import { createDoc, labelsShown, normalizeDoc, writePartLabel, makeComponent, makeShape } from '../model/doc';
 import { getSymbol, instanceSymbol } from '../model/registry';
 import { applyLook, commonLook } from '../model/style';
 import { scalePath, scaleSymbol } from '../model/symbols/scale';
@@ -41,13 +41,23 @@ describe('resizing parts', () => {
 });
 
 describe('placing parts', () => {
-  it('hides values by default but keeps net names on labels', () => {
+  it.each(['resistor', 'potentiometer', 'opamp'])('only draws authored labels on %s', (symbol) => {
     const doc = createDoc();
-    const part = makeComponent(doc, 'resistor', 0, 0);
+    const part = makeComponent(doc, symbol, 0, 0);
     const def = instanceSymbol(doc, part);
     expect(labelsShown(doc.settings, part, def)).toEqual({ ref: false, value: false });
-    expect(labelsShown(normalizeDoc({ ...doc, settings: {} }).settings, part, def)).toEqual({ ref: true, value: true });
+    expect(part.value).toBe('');
+    doc.items[part.id] = part;
+    const saved = normalizeDoc(JSON.parse(JSON.stringify(doc)));
+    expect(labelsShown({ hideRefs: false, hideValues: false }, saved.items[part.id] as ComponentItem, def)).toEqual({ ref: false, value: false });
+    writePartLabel(part, 'value', '10k');
+    expect(labelsShown(doc.settings, part, def)).toEqual({ ref: false, value: true });
+    writePartLabel(part, 'ref', part.ref);
     expect(labelsShown({ hideRefs: false, hideValues: false }, part, def)).toEqual({ ref: true, value: true });
+    writePartLabel(part, 'value', 'NaN');
+    expect(labelsShown(doc.settings, part, def)).toEqual({ ref: true, value: false });
+    writePartLabel(part, 'ref', '');
+    expect(labelsShown(doc.settings, part, def)).toEqual({ ref: false, value: false });
     expect(makeComponent(doc, 'net-label', 0, 0).showValue).toBe(true);
   });
 });

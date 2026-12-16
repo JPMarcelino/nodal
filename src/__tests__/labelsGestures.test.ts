@@ -13,7 +13,7 @@ afterEach(async () => {
 });
 
 describe('labelsShown doc-wide hide switches', () => {
-  const both = { showRef: true, showValue: true };
+  const both = { ref: 'R1', value: '1k', showRef: true, showValue: true };
   const plain = { valueIsLabel: false };
   const asLabel = { valueIsLabel: true };
 
@@ -38,9 +38,9 @@ describe('labelsShown doc-wide hide switches', () => {
   });
 
   it('per-part flags hide regardless of the doc switches', () => {
-    expect(labelsShown({}, { showRef: false, showValue: true }, plain)).toEqual({ ref: false, value: true });
-    expect(labelsShown({}, { showRef: true, showValue: false }, asLabel)).toEqual({ ref: true, value: false });
-    expect(labelsShown({ hideRefs: true, hideValues: true }, { showRef: false, showValue: false }, asLabel)).toEqual({
+    expect(labelsShown({}, { ...both, showRef: false, showValue: true }, plain)).toEqual({ ref: false, value: true });
+    expect(labelsShown({}, { ...both, showRef: true, showValue: false }, asLabel)).toEqual({ ref: true, value: false });
+    expect(labelsShown({ hideRefs: true, hideValues: true }, { ...both, showRef: false, showValue: false }, asLabel)).toEqual({
       ref: false,
       value: false,
     });

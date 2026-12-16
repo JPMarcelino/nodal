@@ -135,7 +135,7 @@ Write `$…$` for inline maths or `$$…$$` for display maths in free text, zone
 - **Eyedropper:** in browsers that support it (Chrome, Edge, the Windows app) every colour picker has a pipette button that picks a colour from anywhere on the screen. Esc cancels.
 - **Copy style** / **Paste style** (Ctrl+Shift+Alt+C / V) carries a look from one item to others.
 - **Resize parts:** drag a corner handle of a selected part (in quarter steps; Shift for any size), or set *Size* in the inspector. The drawing, pins and text scale together and keep their aspect ratio, while line widths stay the same so the part still matches the rest of the schematic. Wires stay connected.
-- New drawings hide part names and values. Use *View → Show part names* (Alt+N) and *Show part values* (Alt+U) to reveal them. Net labels and supply names remain visible.
+- Parts start unnamed and without values. Enter a name or value to show it. *View → Show part names* (Alt+N) and *Show part values* (Alt+U) toggle only the labels you entered. Net labels and supply names remain visible.
 
 ### Organising
 - **Groups** (**Ctrl+G** / **Ctrl+Shift+G**), including nested groups. Double-click a grouped item to enter the group.

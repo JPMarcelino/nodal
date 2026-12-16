@@ -148,8 +148,12 @@ describe('analysis and exports', () => {
     const { app } = await rcApp();
     const svg = (await callTool(app, 'circuit_export', { format: 'svg' })).content[0].text!;
     expect(svg).toMatch(/^<\?xml[\s\S]*<svg[\s\S]*<\/svg>$/);
-    expect(svg).not.toContain('>R1<');
-    expect(svg).not.toContain('>1k<');
+    expect(svg).toContain('>R1<');
+    expect(svg).toContain('>1k<');
+    await callTool(app, 'circuit_build', { ops: [{ op: 'visibility', refs: false, values: false }] });
+    const hidden = (await callTool(app, 'circuit_export', { format: 'svg' })).content[0].text!;
+    expect(hidden).not.toContain('>R1<');
+    expect(hidden).not.toContain('>1k<');
     await callTool(app, 'circuit_build', { ops: [{ op: 'visibility', refs: true, values: true }] });
     const labelled = (await callTool(app, 'circuit_export', { format: 'svg' })).content[0].text!;
     expect(labelled).toContain('>R1<');
@@ -502,7 +506,7 @@ describe('drawing-first tools', () => {
     const report = data(await callTool(app, 'circuit_inspect', {}));
     expect(report.erc).toBeUndefined();
     expect(report.layout.looseEnds).toEqual([]);
-    expect(report.visibility).toEqual({ refs: false, values: false });
+    expect(report.visibility).toEqual({ refs: true, values: true });
     expect(report.shapes[0].text).toBe('OUT');
     app.engine.undo();
     expect(app.engine.doc.items).toEqual({});
@@ -517,6 +521,8 @@ describe('drawing-first tools', () => {
       { op: 'shape', kind: 'text', at: [90,65], text: 'Overlay', fontSize: 14 }];
     expect(data(await callTool(app, 'circuit_build', { ops })).health.layout).toBe('clean');
     const on = data(await callTool(app, 'circuit_build', { ops: [{ op: 'visibility', refs: true }] }));
-    expect(on.health.layout.labelCollisions[0]).toContain('R1.ref');
+    expect(on.health.layout).toBe('clean');
+    const named = data(await callTool(app, 'circuit_build', { ops: [{ op: 'update', ids: ['R1'], set: { ref: 'R1' } }] }));
+    expect(named.health.layout.labelCollisions[0]).toContain('R1.ref');
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createDoc, makeComponent, makeShape, normalizeDoc, uid } from '../model/doc';
+import { createDoc, makeComponent, makeShape, normalizeDoc, writePartLabel, uid } from '../model/doc';
 import type { WireItem } from '../model/types';
 import { wirePolyline } from '../model/wires';
 import { clipAreaDoc, exportSvg, exportDxf, EXPORT_THEMES, pageTitle, plainColours, printPageSvg, selectionDoc } from '../io/export';
@@ -134,6 +134,8 @@ describe('selectionDoc', () => {
   it('draws black (ink) part labels in the ink colour, like the part itself', () => {
     const { doc, c1 } = twoResistors();
     doc.settings.hideRefs = doc.settings.hideValues = false;
+    writePartLabel(c1, 'ref', 'R1');
+    writePartLabel(c1, 'value', '1k');
     c1.labelColor = '#000000';
     c1.valueStyle = { color: '#000000' };
     const dark = exportSvg(doc, { theme: 'dark', background: true, padding: 10 }).svg;
@@ -351,13 +353,24 @@ function dxfTexts(dxf: string) {
 }
 
 describe('exportDxf', () => {
+  it('omits generated handles in SVG and DXF even with both switches on', () => {
+    const doc = createDoc();
+    doc.settings.hideRefs = doc.settings.hideValues = false;
+    for (const [i, symbol] of ['resistor', 'potentiometer', 'opamp'].entries()) {
+      const c = makeComponent(doc, symbol, 150 * i, 0);
+      doc.items[c.id] = c;
+    }
+    const svg = exportSvg(doc, { theme: 'light', background: true, padding: 10 }).svg;
+    expect(svg).not.toMatch(/>(R1|RV1|U1|NaN|10kΩ|LM358)</);
+    expect(dxfTexts(exportDxf(doc)).filter(t => t.layer === 'LABELS')).toEqual([]);
+  });
   it('places part labels where a turned part draws them', () => {
     const labels = (rot: 0 | 90) => {
       const doc = createDoc();
       const c = makeComponent(doc, 'resistor', 100, 100);
       c.rot = rot;
       doc.settings.hideRefs = false;
-      c.showRef = true;
+      writePartLabel(c, 'ref', 'R1');
       doc.items[c.id] = c;
       return dxfTexts(exportDxf(doc)).filter((t) => t.layer === 'LABELS' && t.text === c.ref);
     };
