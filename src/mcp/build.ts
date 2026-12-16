@@ -2,6 +2,7 @@ import { current, type Draft } from 'immer';
 import { makeAnchor, nextStep } from '../model/callout';
 import { docBounds, itemBounds, makeComponent, makeShape, uid } from '../model/doc';
 import { eq, projectOnSegment, snap } from '../model/geometry';
+import { getPreset, makePresetShape, SHAPE_PRESETS } from '../model/shapePresets';
 import { measureTextShape } from '../model/shapeText';
 import { computeNets } from '../model/netlist';
 import { packInk } from '../model/ink';
@@ -35,6 +36,7 @@ import type { CircuitDoc, ComponentItem, Item, Point, Rect, ShapeItem, ShapeKind
 import { commitWire, type WireTarget } from '../model/wireCommit';
 import { hitWire, portPosition, wirePolyline } from '../model/wires';
 import { editDistance, fail, findPort, isPoint, num, parsePinRef, point, r1, resolveId, resolveIds, suggestRefs, type P, type Tx, xy, NodalError } from './engine';
+import { flow } from './flow';
 import { partView } from './inspect';
 
 /**
@@ -59,6 +61,7 @@ export const OPS = [
   'update',
   'delete',
   'swap',
+  'flow',
   'shape',
   'note',
   'reroute',
@@ -600,14 +603,22 @@ function addShape(d: Draft<CircuitDoc>, p: P): ShapeItem {
   const doc = d as CircuitDoc;
   const view = current(d) as CircuitDoc;
   const kind = String(p.kind ?? '') as ShapeKind;
-  if (!SHAPE_KINDS.includes(kind)) fail('bad_params', `kind must be one of ${SHAPE_KINDS.join(', ')}`);
+  const preset = getPreset(p.preset ?? (SHAPE_KINDS.includes(kind) ? undefined : kind));
+  if (!preset && (p.preset !== undefined || !SHAPE_KINDS.includes(kind))) {
+    fail('bad_params', `Use kind: ${SHAPE_KINDS.join(', ')} or preset: ${SHAPE_PRESETS.map(s => s.id).join(', ')}`);
+  }
   const pts: Point[] | null = Array.isArray(p.points) ? (p.points as unknown[]).map((q, i) => point(q, `points[${i}]`)) : null;
   let s: ShapeItem;
-  if (kind === 'line' || kind === 'arrow') {
+  if (preset) {
+    const at = point(p.at ?? [p.x ?? 0, p.y ?? 0], 'at');
+    const size = point(p.size ?? [p.w ?? 140, p.h ?? 80], 'size');
+    s = makePresetShape(doc, preset, at.x, at.y, size.x, size.y, 'light');
+    Object.assign(s, { dash: 'solid', align: 'middle', valign: 'middle' });
+  } else if (kind === 'line' || kind === 'arrow') {
     const a = p.from !== undefined ? connectorEnd(view, p.from, 'from') : pts?.length ? { at: pts[0] } : fail('bad_params', 'line / arrow need from and to (points or item refs)');
     const b = p.to !== undefined ? connectorEnd(view, p.to, 'to') : pts && pts.length > 1 ? { at: pts[pts.length - 1] } : fail('bad_params', 'line / arrow need from and to');
     s = makeShape(doc, kind, a.at.x, a.at.y, b.at.x - a.at.x, b.at.y - a.at.y);
-    if (p.from === undefined && pts && pts.length > 2) s.pts = pts.slice(1, -1);
+    if (pts) s.pts = pts.slice(p.from === undefined ? 1 : 0, p.to === undefined ? -1 : undefined);
     if (a.attach) s.from = a.attach;
     if (b.attach) s.to = b.attach;
   } else if (kind === 'polygon') {
@@ -626,9 +637,10 @@ function addShape(d: Draft<CircuitDoc>, p: P): ShapeItem {
     s = makeShape(doc, kind, at.x, at.y, num(size.x, 'w'), num(size.y, 'h'));
   }
   if (p.text !== undefined) s.text = String(p.text);
+  if (p.fill && p.fill !== 'none') s.fillOpacity = 1;
   if (kind === 'callout') s.step = nextStep(doc);
   // the look first: a text box is measured in its own font, size and weight
-  for (const k of ['fill', 'stroke', 'strokeWidth', 'fontSize', 'textColor', 'bold', 'italic', 'font', 'dash', 'radius', 'fillOpacity'] as const) if (p[k] !== undefined) (s as P)[k] = p[k];
+  for (const k of ['fill', 'stroke', 'strokeWidth', 'fontSize', 'textColor', 'bold', 'italic', 'font', 'dash', 'radius', 'fillOpacity', 'align', 'valign', 'route', 'headStart', 'headEnd'] as const) if (p[k] !== undefined) (s as P)[k] = p[k];
   if (p.props && typeof p.props === 'object') for (const [k, v] of Object.entries(p.props as P)) if (!SHAPE_LOCKED.has(k)) (s as P)[k] = v;
   if (kind === 'text' && !s.w) {
     const m = measureTextShape(s);
@@ -818,6 +830,7 @@ export const OP_HANDLERS: Record<(typeof OPS)[number], Op> = {
   update,
   delete: del,
   swap,
+  flow,
   shape,
   note,
   reroute,
@@ -873,7 +886,7 @@ export function runOps(tx: Tx, ops: unknown): unknown[] {
     const name = String(raw?.op ?? '');
     const fn = OP_HANDLERS[name as (typeof OPS)[number]];
     try {
-      if (!fn) fail('bad_params', `unknown op "${name}" (ops: ${OPS.join(', ')})`);
+      if (!Object.prototype.hasOwnProperty.call(OP_HANDLERS, name)) fail('bad_params', `unknown op "${name}" (ops: ${OPS.join(', ')})`);
       const p = fillRefs(raw, results) as P;
       results.push(fn(tx, p) ?? null);
     } catch (e) {

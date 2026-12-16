@@ -18,7 +18,7 @@ import { SymbolBody, PrimEl } from './SymbolGraphic';
 import { calloutAnchor, calloutLayout, leaderPath } from '../model/callout';
 import { inkCenterPath, inkOutline, inkPoints, inkShapePath } from '../model/ink';
 import { polyPath } from '../model/path';
-import { connectorD, isConnector, resolveConnector, type ConnectorPath } from '../model/connectors';
+import { connectorLabelBox, connectorD, isConnector, resolveConnector, type ConnectorPath } from '../model/connectors';
 import { rotateDeg, shapeBox, shapeTransform } from '../model/rotation';
 import { gradientLine } from '../model/style';
 import { colourLightness } from '../model/colour';
@@ -110,6 +110,23 @@ export function useSceneData(doc: CircuitDoc): SceneData {
   return data;
 }
 
+function reuseUnchangedHops(prev: Map<string, Hop[]>, next: Map<string, Hop[]>): Map<string, Hop[]> {
+  if (prev.size === 0 || next.size === 0) return next;
+  for (const [id, list] of next) {
+    const old = prev.get(id);
+    if (!old || old.length !== list.length) continue;
+    let same = true;
+    for (let i = 0; i < list.length; i++) {
+      if (old[i].seg !== list[i].seg || old[i].d !== list[i].d) {
+        same = false;
+        break;
+      }
+    }
+    if (same) next.set(id, old);
+  }
+  return next;
+}
+
 export function updateSceneData(prevDoc: CircuitDoc, prev: SceneData, doc: CircuitDoc): SceneData {
   if (prevDoc === doc) return prev;
   if (prevDoc.settings !== doc.settings || prevDoc.symbols !== doc.symbols) return computeSceneData(doc);
@@ -185,7 +202,11 @@ export function updateSceneData(prevDoc: CircuitDoc, prev: SceneData, doc: Circu
     : changed.size * 16 > polys.size
       ? wireCrossings(polys)
       : [...prev.crossings.filter((c) => !changed.has(c.a.wire) && !changed.has(c.b.wire)), ...wireCrossingsChanged(polys, changed)];
-  const hops = polysSame ? prev.hops : doc.settings.hops === 'none' ? new Map<string, Hop[]>() : hopsFromCrossings(crossings, doc.settings.hopSize, layers);
+  const hops = polysSame
+    ? prev.hops
+    : doc.settings.hops === 'none'
+      ? new Map<string, Hop[]>()
+      : reuseUnchangedHops(prev.hops, hopsFromCrossings(crossings, doc.settings.hopSize, layers));
   const touch = refreshTouching(prevDoc, prev.touchCells, prev.touching, doc, moved);
   if (wiresSame && polysSame && touch.same) return prev;
   return { polys, hops, crossings, layers, portDegree, junctionDegree, touching: touch.touching, touchCells: touch.cells };
@@ -631,11 +652,13 @@ function shapeBody(s: ShapeItem, palette: Palette, ax?: number, ay?: number, con
       const size = s.headSize ?? defaultHeadSize(s.strokeWidth);
       const endKind: HeadKind = s.headEnd ?? (s.kind === 'arrow' ? 'open' : 'none');
       const startKind: HeadKind = s.headStart ?? 'none';
+      const label = s.text && connectorLabelBox(s, p.mid);
       return (
         <g className="shape" data-id={s.id}>
           <path d={connectorD(p, headInset(startKind, size), headInset(endKind, size))} fill="none" stroke={ink} strokeWidth={s.strokeWidth} strokeDasharray={da} {...line} />
           <ArrowHeadEl tip={p.end} x={p.endDir.x} y={p.endDir.y} size={size} kind={endKind} color={ink} sw={s.strokeWidth} />
           <ArrowHeadEl tip={p.start} x={p.startDir.x} y={p.startDir.y} size={size} kind={startKind} color={ink} sw={s.strokeWidth} />
+          {label && <rect x={label.x} y={label.y} width={label.w} height={label.h} rx={4} fill={palette.bg} stroke="none" />}
           {s.text && (
             <RichText text={shapeText(s)} x={p.mid.x} y={p.mid.y - 6} anchor={s.align ?? defaultAlign(s)} fontSize={s.fontSize ?? 13} fill={textColor} fontWeight={textWeight(s)} style={face} />
           )}
@@ -847,7 +870,7 @@ export const Scene = memo(function Scene({
   knockoutBox?: Rect;
 }) {
   // the page's own colour can differ from the app theme (see pagePalette)
-  const palette = pagePalette(doc.settings, basePalette);
+  const palette = useMemo(() => pagePalette(doc.settings, basePalette), [doc.settings.background, basePalette]);
   // presentation frames are only drawn while editing
   const items = Object.values(doc.items).filter((i) => !i.hidden && (frames || !(i.type === 'shape' && i.kind === 'frame')));
   // one back-to-front stack for shapes, wires and parts (the layers panel order, z else creation order)
@@ -857,8 +880,8 @@ export const Scene = memo(function Scene({
   const stack = items.filter((i): i is WireItem | ComponentItem | ShapeItem => i.type !== 'junction').sort(byOrder);
   const shapeEl = (s: ShapeItem) => {
     const a = s.kind === 'callout' ? calloutAnchor(doc, s) : null;
-    // lines and arrows are drawn along their resolved path (glued ends follow their targets)
-    return <ShapeView key={s.id} s={s} palette={palette} ax={a?.x} ay={a?.y} path={isConnector(s) ? resolveConnector(doc, s) : undefined} />;
+    // lines and arrows are drawn along their resolved path (glued ends follow their targets; unglued ones resolve inside ShapeView to preserve memo)
+    return <ShapeView key={s.id} s={s} palette={palette} ax={a?.x} ay={a?.y} path={isConnector(s) && (s.from || s.to) ? resolveConnector(doc, s) : undefined} />;
   };
   const stackEls = stack.map((it) =>
     it.type === 'wire' ? (

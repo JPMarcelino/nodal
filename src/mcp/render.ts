@@ -144,7 +144,7 @@ export function viewerMeta(doc: CircuitDoc, page: string) {
       wires.push({ id: it.id, net: wNet.get(it.id) ?? null, pts: wirePolyline(view, it).map(xy) });
     }
   }
-  const { active } = ercIssues(doc);
+  const { active } = ercIssues(doc, nets);
   const erc = active.filter((i) => i.at && (!i.items.length || i.items.some((id) => view.items[id]))).map((i) => ({ sev: i.severity, msg: i.message, at: xy(i.at!) }));
   return { parts, wires, erc };
 }

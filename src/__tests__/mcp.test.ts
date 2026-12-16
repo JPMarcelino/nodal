@@ -431,3 +431,55 @@ describe('viewer download', () => {
     }
   });
 });
+
+describe('agent drawing regressions', () => {
+  it('lays out a feedback loop, exposes glued endpoints, and undoes the entire graph', async () => {
+    const app = new App();
+    const flow = { op: 'flow', nodes: ['Start', { id: 'q', kind: 'diamond', text: 'Ready?' }, 'Edit', 'Done'],
+      edges: [['Start','q'], ['q','Edit','No'], ['Edit','q','Retry'], ['q','Done','Yes']] };
+    const build = data(await callTool(app, 'circuit_build', { ops: [flow, { op: 'move', ids: ['$0.nodes.q'], by: [10,0] }] }));
+    expect(build.health).toMatchObject({ shapes: 8, layout: 'clean' });
+    const { nodes, edges } = build.results[0];
+    const ins = data(await callTool(app, 'circuit_inspect', {}));
+    expect(ins.shapes).toContainEqual(expect.objectContaining({ id: edges[2], from: nodes.Edit, to: nodes.q, text: 'Retry' }));
+    expect(app.engine.undo()).toBe('flow, move');
+    expect(app.engine.doc.items).toEqual({});
+    const bad = await callTool(app, 'circuit_build', { ops: [flow, { ...flow, edges: [['Start','missing']] }] });
+    expect(data(bad).error.message).toMatch(/edges\[0\]/);
+    expect(app.engine.doc.items).toEqual({});
+  });
+
+  it('supports editor presets and keeps explicit bends between glued ends', async () => {
+    const app = new App();
+    const result = data(await callTool(app, 'circuit_build', { ops: [
+      { op: 'shape', preset: 'flow-decision', text: 'Ready?' },
+      { op: 'shape', preset: 'flow-database', at: [300, 180] },
+      { op: 'shape', kind: 'arrow', from: '$0', to: '$1', points: [[370, 40]], text: 'Save' },
+    ] }));
+    const [a, b, edge] = result.results;
+    expect(app.engine.doc.items[a.id]).toMatchObject({ kind: 'polygon', align: 'middle' });
+    expect(app.engine.doc.items[edge.id]).toMatchObject({ from: { id: a.id }, to: { id: b.id }, pts: [{ x: 370, y: 40 }] });
+  });
+
+  it('reports overlapping diagram nodes and respects explicit fills and alignment', async () => {
+    const app = new App();
+    const rect = { op: 'shape', kind: 'rect', fill: '#aabbcc', align: 'middle', valign: 'middle' };
+    const result = data(await callTool(app, 'circuit_build', { ops: [rect, { ...rect, at: [15,30], fillOpacity: 0 }] }));
+    const [a,b] = result.results;
+    expect(result.health.layout.overlaps).toEqual([[a.id,b.id]]);
+    expect(app.engine.doc.items[a.id]).toMatchObject({ fillOpacity: 1, align: 'middle', valign: 'middle' });
+    expect(app.engine.doc.items[b.id]).toMatchObject({ fillOpacity: 0 });
+  });
+
+  it('keeps an aligned output straight and reports the net on power terminals', async () => {
+    const app = new App();
+    const ops = [RC[0], { ...RC[1], at: [220,200] }, { ...RC[2], at: undefined, pin_at: { pin: '1', at: [340,200] } },
+      { op: 'rail', pins: ['V1.-','C1.2'], symbol: 'gnd' }, RC[5], RC[6]];
+    expect((await callTool(app,'circuit_build',{ ops })).isError).toBeFalsy();
+    const ins = data(await callTool(app,'circuit_inspect',{ detail: 'full' }));
+    expect(ins.wires.find((w: any) => w.net === 'OUT').pts).toHaveLength(2);
+    const rails = ins.parts.filter((c: any) => c.symbol === 'gnd');
+    expect(rails).toHaveLength(2);
+    for (const c of rails) expect(Object.values(c.pins)[0]).toEqual([expect.any(Number),expect.any(Number),'GND']);
+  });
+});

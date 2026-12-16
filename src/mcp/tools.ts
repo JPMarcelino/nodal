@@ -12,7 +12,7 @@ import { OPS, defineSymbol, runOps } from './build';
 import { DSL_DOC, INSTRUCTIONS, OPS_DOC } from './docs';
 import { Engine, NodalError, editDistance, fail, r1, resolveIds, type P } from './engine';
 import { describeSelection, groundAll, type HumanEvent } from './human';
-import { ercIssues, ercView, healthSummary, inspect, layoutIssues, netsView } from './inspect';
+import { diagnostics, ercIssues, ercView, healthSummary, inspect, layoutIssues, netsView } from './inspect';
 import { rasterScale, sceneSvg, viewSvg, type Theme } from './render';
 import type { CircuitDoc } from '../model/types';
 
@@ -245,10 +245,9 @@ async function rasterOrNull(app: App, svg: string, box: { x: number; y: number; 
 }
 
 /** ERC findings and layout issues as comparable strings (for a before / after delta). */
-function issueSet(doc: CircuitDoc, page: string): Set<string> {
+function issueSet({ active, layout: l }: ReturnType<typeof diagnostics>): Set<string> {
   const out = new Set<string>();
-  for (const i of ercIssues(doc).active) out.add(`${i.severity}: ${i.message}`);
-  const l = layoutIssues(doc, page);
+  for (const i of active) out.add(`${i.severity}: ${i.message}`);
   for (const [a, b] of l.overlaps) out.add(`overlap: ${a} / ${b}`);
   for (const x of l.offGrid) out.add(`off-grid: ${x}`);
   for (const x of l.looseEnds) out.add(`loose end: ${x}`);
@@ -323,11 +322,11 @@ const HANDLERS: Record<string, Handler> = {
     for (const n of names) counts.set(n, (counts.get(n) ?? 0) + 1);
     const label = [...counts].map(([n, c]) => (c > 1 ? `${n}×${c}` : n)).join(', ');
     const pg = pageOf(app, a.page);
-    const before = issueSet(app.engine.doc, pg);
+    const before = issueSet(diagnostics(app.engine.doc, pg));
     if (a.dry_run) {
       const { out, doc } = app.engine.dryRun((tx) => runOps(tx, a.ops), a.page);
-      const after = issueSet(doc, pg);
-      return { ok: true, dry_run: true, results: out, health: healthSummary(doc, pg), delta: issueDelta(before, after) };
+      const after = diagnostics(doc, pg);
+      return { ok: true, dry_run: true, results: out, health: healthSummary(doc, pg, after), delta: issueDelta(before, issueSet(after)) };
     }
     app.human.setStatus(a.say ? String(a.say) : `Working: ${label}`, 'working');
     let results: unknown[];
@@ -338,9 +337,10 @@ const HANDLERS: Record<string, Handler> = {
       throw e;
     }
     const doc = app.engine.doc;
-    const health = healthSummary(doc, pg);
+    const after = diagnostics(doc, pg);
+    const health = healthSummary(doc, pg, after);
     app.human.setStatus(a.say ? String(a.say) : `Done: ${label} — ${health.erc.errors} errors, ${health.erc.warnings} warnings`, 'info');
-    return { ok: true, results, health, delta: issueDelta(before, issueSet(doc, pg)), ...(app.lastSaveError ? { save_error: app.lastSaveError } : {}) };
+    return { ok: true, results, health, delta: issueDelta(before, issueSet(after)), ...(app.lastSaveError ? { save_error: app.lastSaveError } : {}) };
   },
 
   circuit_check(app, a) {
@@ -356,7 +356,8 @@ const HANDLERS: Record<string, Handler> = {
       );
     }
     const doc = app.engine.doc;
-    const { active, ignored } = ercIssues(doc);
+    const nets = computeNets(doc);
+    const { active, ignored } = ercIssues(doc, nets);
     return {
       erc: {
         errors: active.filter((i) => i.severity === 'error').length,
@@ -364,7 +365,7 @@ const HANDLERS: Record<string, Handler> = {
         issues: ercView(doc, active),
         ...(ignored.length ? { ignored: ercView(doc, ignored) } : {}),
       },
-      nets: netsView(computeNets(doc)),
+      nets: netsView(nets),
       layout: layoutIssues(doc, pg),
     };
   },

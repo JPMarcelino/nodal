@@ -56,7 +56,7 @@ const isPart = (def: SymbolDef) => !def.prefix.startsWith('#') && !def.valueIsLa
 const isLabel = (def: SymbolDef) => !!def.valueIsLabel || def.prefix.startsWith('#PWR') || def.prefix.startsWith('#NL') || def.prefix.startsWith('#GL');
 
 /** Runs the electrical rules check over a circuit. Issues come errors first, then by position. */
-export function runErc(doc: CircuitDoc): ErcIssue[] {
+export function runErc(doc: CircuitDoc, nets = computeNets(doc)): ErcIssue[] {
   const issues: ErcIssue[] = [];
   const comps = Object.values(doc.items).filter((i): i is ComponentItem => i.type === 'component');
   const defOf = new Map(comps.map((c) => [c.id, instanceSymbol(doc, c)]));
@@ -205,7 +205,6 @@ export function runErc(doc: CircuitDoc): ErcIssue[] {
   }
 
   /* ----------------------------- nets ------------------------------- */
-  const nets = computeNets(doc);
   const labelUses = new Map<string, ComponentItem[]>();
   for (const c of comps) {
     const def = defOf.get(c.id)!;

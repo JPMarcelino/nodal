@@ -1388,7 +1388,11 @@ export const METHODS: Record<string, Handler> = {
   },
   'wires.connectMany': (p, ctx) => {
     if (!Array.isArray(p.wires) || !p.wires.length) fail('bad_params', 'wires must be a non-empty list');
-    return { ids: (p.wires as P[]).map((w) => connectOne(ctx, w, p.page)) };
+    // a wire that draws nothing must not read as a success (its slot was null before)
+    const ids = (p.wires as P[]).map((w, i) => connectOne(ctx, w, p.page) ?? fail('degenerate', `wires[${i}]: nothing to draw, both ends are at the same spot`));
+    // tidying can fold a new wire into one already there: say so instead of handing back a dead id
+    const merged = ids.filter((id) => !ctx.tx.doc.items[id]);
+    return merged.length ? { ids, merged } : { ids };
   },
   'wires.net': (p, ctx) => {
     // joins every pin / point of one net with the shortest set of wires (a minimum spanning tree, by Manhattan length)
@@ -1694,7 +1698,7 @@ export const METHODS: Record<string, Handler> = {
       const c = doc.items[comp];
       if (c.type !== 'component') fail('bad_params', 'comp must be a part');
       const port = findPort(doc, c as ComponentItem, pin?.port ?? p.port);
-      net = nets.find((n) => n.pins.some((q) => q.comp === comp && q.port === port));
+      net = nets.find((n) => n.labelPins?.includes(`${comp}:${port}`) || n.pins.some((q) => q.comp === comp && q.port === port));
     }
     return net ? { name: net.name, names: net.names, wires: net.wires, pins: net.pins.map((q) => `${q.ref}.${q.portName || q.port}`) } : null;
   },

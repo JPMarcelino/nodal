@@ -5,11 +5,15 @@ import { docPages, itemPage, multiPage, resolvePage } from './pages';
 import { instanceSymbol } from './registry';
 import type { CircuitDoc, ComponentItem, Endpoint, SymbolDef } from './types';
 
+const naturalOrder = new Intl.Collator(undefined, { numeric: true });
+
 export interface Net {
   name: string;
   /** Every distinct label / rail name on the net (more than one means differently named nets are joined). */
   names: string[];
   wires: string[];
+  /** Display-only terminals excluded from physical netlist exports. */
+  labelPins?: string[];
   pins: { comp: string; ref: string; port: string; portName: string }[];
 }
 
@@ -228,6 +232,7 @@ export function computeNets(doc: CircuitDoc, opts?: { ignoreLabels?: boolean }):
       if (!c || c.type !== 'component') continue;
       const def = instanceSymbol(doc, c);
       if (def.valueIsLabel || def.prefix.startsWith('#')) {
+        (net.labelPins ??= []).push(k.slice(2));
         const label = labelOf.get(k);
         if (label && !net.names.includes(label)) net.names.push(label);
         if (label) symFirst.set(root, symFirst.get(root) ?? label);
@@ -252,7 +257,7 @@ export function computeNets(doc: CircuitDoc, opts?: { ignoreLabels?: boolean }):
     while (taken.has(`net${auto}`)) auto++;
     n.name = `net${auto++}`;
   }
-  nets.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  nets.sort((a, b) => naturalOrder.compare(a.name, b.name));
   return nets;
 }
 
@@ -418,7 +423,7 @@ export function toSpiceNetlist(doc: CircuitDoc): string {
   const skipped: string[] = [];
   const comps = Object.values(doc.items)
     .filter((c): c is ComponentItem => c.type === 'component')
-    .sort((a, b) => refOf(a).localeCompare(refOf(b), undefined, { numeric: true }));
+    .sort((a, b) => naturalOrder.compare(refOf(a), refOf(b)));
   const parts: { c: ComponentItem; def: SymbolDef; kind: NonNullable<SpiceKind> }[] = [];
   for (const c of comps) {
     const def = instanceSymbol(doc, c);
@@ -499,9 +504,9 @@ export function toBomCsv(doc: CircuitDoc): string {
   const esc = (s: string) => `"${s.replace(/"/g, '""')}"`;
   const out = [BOM_COLUMNS.join(',')];
   const sorted = [...rows.values()]
-    .map((r) => ({ ...r, refs: r.refs.sort((a, b) => a.localeCompare(b, undefined, { numeric: true })) }))
+    .map((r) => ({ ...r, refs: r.refs.sort((a, b) => naturalOrder.compare(a, b)) }))
     // parts to fit first, do-not-populate parts at the end
-    .sort((a, b) => Number(a.dnp) - Number(b.dnp) || a.refs[0].localeCompare(b.refs[0], undefined, { numeric: true }));
+    .sort((a, b) => Number(a.dnp) - Number(b.dnp) || naturalOrder.compare(a.refs[0], b.refs[0]));
   sorted.forEach((r, i) => {
     out.push([i + 1, r.refs.length, esc(r.refs.join(', ')), ...r.cells.map(esc), r.dnp ? 'DNP' : 'Yes'].join(','));
   });
@@ -519,7 +524,7 @@ export function toKicadNetlist(doc: CircuitDoc): string {
       const def = instanceSymbol(doc, c);
       return !def.prefix.startsWith('#') && !def.valueIsLabel;
     })
-    .sort((a, b) => refOf(a).localeCompare(refOf(b), undefined, { numeric: true }));
+    .sort((a, b) => naturalOrder.compare(refOf(a), refOf(b)));
   const out = ['(export (version "E")', `  (design (source ${q(`${doc.name}.nodal`)}) (date ${q(new Date().toISOString())}) (tool "Nodal"))`, '  (components'];
   for (const c of comps) {
     const def = instanceSymbol(doc, c);
@@ -547,4 +552,14 @@ export function toKicadNetlist(doc: CircuitDoc): string {
     });
   out.push('  )', ')', '');
   return out.join('\n');
+}
+
+/** Include power and label terminals when inspecting a drawing. */
+export function netIndex(nets: Net[]): Map<string, string> {
+  const m = new Map<string, string>();
+  for (const n of nets) {
+    for (const p of n.pins) m.set(`${p.comp}:${p.port}`, n.name);
+    for (const key of n.labelPins ?? []) m.set(key, n.name);
+  }
+  return m;
 }

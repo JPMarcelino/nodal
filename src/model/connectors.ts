@@ -1,9 +1,10 @@
 import { produce } from 'immer';
 import { drawOrderCached } from './doc';
-import { dist, polylineBounds, simplify, toWorld } from './geometry';
+import { dist, polylineBounds, simplify, toWorld, unionRects } from './geometry';
 import { pointInPolygon, shapeOutline } from './path';
 import { instanceSymbol } from './registry';
 import { rectCentre, rotateDeg, shapeBox, shapeRot } from './rotation';
+import { measureTextShape, textSize } from './shapeText';
 import { PIN_SYMBOL } from './symbols';
 import type { Attach, CircuitDoc, ConnectorRoute, Item, Point, Rect, ShapeItem } from './types';
 
@@ -530,7 +531,17 @@ export function connectorD(p: ConnectorPath, trimStart = 0, trimEnd = 0): string
 }
 
 /** Bounds of a connector's drawn path. */
-export const connectorBounds = (doc: Pick<CircuitDoc, 'items' | 'symbols'> | null, s: ShapeItem): Rect => polylineBounds(resolveConnector(doc, s).flat);
+export function connectorLabelBox(s: ShapeItem, mid: Point): Rect {
+  const { w, h } = measureTextShape(s);
+  const x = mid.x - (s.align === 'start' ? 0 : s.align === 'end' ? w : w / 2);
+  return { x: x - 4, y: mid.y - 6 - textSize(s) - 1, w: w + 8, h: h + 2 };
+}
+
+export function connectorBounds(doc: Pick<CircuitDoc, 'items' | 'symbols'> | null, s: ShapeItem): Rect {
+  const path = resolveConnector(doc, s);
+  const bounds = polylineBounds(path.flat);
+  return s.text ? unionRects([bounds, connectorLabelBox(s, path.mid)])! : bounds;
+}
 
 /** Where on the path a new bend goes for each hop (its middle), with the index it takes in `pts`. */
 export function bendSlots(p: ConnectorPath): { idx: number; pt: Point }[] {

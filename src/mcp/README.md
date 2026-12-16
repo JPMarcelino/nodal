@@ -73,7 +73,28 @@ Resources: `nodal://circuit/{inspect,svg,nets,erc,file}`, `nodal://human/annotat
 `nodal://docs/{guide,ops,symbol-dsl}`. Whenever the human adds something the agent has not
 read, every tool result carries a short `_human_feedback` hint.
 
-Example — an RC low-pass in one call:
+## Draw a flowchart with circuit_build
+
+```json
+{"ops":[
+  {"op":"flow","nodes":[{"id":"Start","kind":"ellipse"},{"id":"q","kind":"diamond","text":"Valid?"},
+    "Reserve stock","Confirm order",{"id":"Done","kind":"ellipse"},"Request clarification"],
+   "edges":[["Start","q"],["q","Reserve stock","Yes"],["Reserve stock","Confirm order"],
+     ["Confirm order","Done"],["q","Request clarification","No"],["Request clarification","q","Revised"]]}
+]}
+```
+
+Use a string for a rectangle, or supply a unique `id` and optional `text` and `kind`
+(`rect`, `ellipse` or `diamond`). Each edge takes two node ids and an optional label.
+Set `direction` to `TB` (default), `LR`, `BT` or `RL` and `at` to the layout origin.
+The limit per operation is 250 nodes and 500 edges. Dagre calculates the layout once.
+The returned `nodes` map and `edges` array contain ordinary shape ids. A later operation
+such as `{"op":"move","ids":["$0.nodes.q"],"by":[20,0]}` moves the decision and its
+attached arrow ends. Bends remain editable. Review the SVG after large moves or on
+dense graphs. Overlap checks compare bounding boxes of non-container rectangles,
+ellipses and polygons. They do not measure text collisions or edge crossings.
+
+## Build an RC low-pass in one call
 
 ```json
 {"ops": [

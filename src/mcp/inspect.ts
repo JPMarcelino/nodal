@@ -1,7 +1,7 @@
 import { docBounds, itemBounds } from '../model/doc';
 import { runErc, splitIgnored, type ErcIssue } from '../model/erc';
-import { rectsIntersect, segmentIntersectsRect } from '../model/geometry';
-import { computeNets, type Net } from '../model/netlist';
+import { layoutChecks } from '../model/layoutChecks';
+import { netIndex, computeNets, type Net } from '../model/netlist';
 import { docPages, viewDoc } from '../model/pages';
 import { instanceSymbol } from '../model/registry';
 import type { CircuitDoc, ComponentItem, Endpoint, JunctionItem, Rect, ShapeItem, WireItem } from '../model/types';
@@ -17,11 +17,7 @@ import { r1, xy } from './engine';
 
 export const box = (b: Rect | null) => (b ? [r1(b.x), r1(b.y), r1(b.w), r1(b.h)] : null);
 
-export function netIndex(nets: Net[]): Map<string, string> {
-  const m = new Map<string, string>();
-  for (const n of nets) for (const p of n.pins) m.set(`${p.comp}:${p.port}`, n.name);
-  return m;
-}
+export { netIndex };
 
 export function wireNets(nets: Net[]): Map<string, string> {
   const m = new Map<string, string>();
@@ -76,7 +72,7 @@ export function wireView(doc: CircuitDoc, w: WireItem, nets?: Map<string, string
 }
 
 export function shapeView(doc: CircuitDoc, s: ShapeItem) {
-  return { id: s.id, kind: s.kind, ...(s.text ? { text: s.text.length > 120 ? `${s.text.slice(0, 120)}…` : s.text } : {}), box: box(itemBounds(doc, s)) };
+  return { id: s.id, kind: s.kind, ...(s.from && { from: s.from.id }), ...(s.to && { to: s.to.id }), ...(s.text ? { text: s.text.length > 120 ? `${s.text.slice(0, 120)}…` : s.text } : {}), box: box(itemBounds(doc, s)) };
 }
 
 export function netsView(nets: Net[]): Record<string, string[]> {
@@ -85,8 +81,8 @@ export function netsView(nets: Net[]): Record<string, string[]> {
   return out;
 }
 
-export function ercIssues(doc: CircuitDoc) {
-  const { active, ignored } = splitIgnored(runErc(doc), doc.settings.ercIgnored);
+export function ercIssues(doc: CircuitDoc, nets?: Net[]) {
+  const { active, ignored } = splitIgnored(runErc(doc, nets), doc.settings.ercIgnored);
   return { active, ignored };
 }
 
@@ -113,18 +109,8 @@ export function layoutIssues(doc: CircuitDoc, page: string) {
   const comps = items.filter((i): i is ComponentItem => i.type === 'component');
   const wires = items.filter((i): i is WireItem => i.type === 'wire');
   const junctions = items.filter((i): i is JunctionItem => i.type === 'junction');
-  const shrink = (r: Rect, m: number): Rect => ({ x: r.x + m, y: r.y + m, w: Math.max(0, r.w - 2 * m), h: Math.max(0, r.h - 2 * m) });
-  const boxes = comps.map((c) => ({ c, b: itemBounds(view, c) })).filter((x): x is { c: ComponentItem; b: Rect } => !!x.b);
-
-  const overlaps: [string, string][] = [];
-  for (let i = 0; i < boxes.length; i++) {
-    const a = shrink(boxes[i].b, 3);
-    if (a.w <= 0 || a.h <= 0) continue;
-    for (let j = i + 1; j < boxes.length; j++) {
-      const b = shrink(boxes[j].b, 3);
-      if (b.w > 0 && b.h > 0 && rectsIntersect(a, b)) overlaps.push([boxes[i].c.ref || boxes[i].c.id, boxes[j].c.ref || boxes[j].c.id]);
-    }
-  }
+  const checks = layoutChecks(view, items);
+  const overlaps = checks.overlaps.map(({ a, b }): [string, string] => [a, b]);
 
   const off = (v: number) => Math.abs(v - Math.round(v / grid) * grid) > 0.25;
   const offGrid: string[] = [];
@@ -132,26 +118,16 @@ export function layoutIssues(doc: CircuitDoc, page: string) {
   for (const j of junctions) if (off(j.x) || off(j.y)) offGrid.push(`junction ${j.id} at (${r1(j.x)},${r1(j.y)})`);
 
   const looseEnds: string[] = [];
-  const throughParts: string[] = [];
+
   for (const w of wires) {
     const pts = wirePolyline(view, w);
     if (w.a.kind === 'free' && pts.length) looseEnds.push(`${w.id} end a at (${r1(pts[0].x)},${r1(pts[0].y)})`);
     if (w.b.kind === 'free' && pts.length) looseEnds.push(`${w.id} end b at (${r1(pts[pts.length - 1].x)},${r1(pts[pts.length - 1].y)})`);
-    const hit = new Set<string>();
-    for (const { c, b } of boxes) {
-      const def = instanceSymbol(view, c);
-      // rails, labels and tiny parts are drawn onto wires on purpose
-      if (def.prefix.startsWith('#') || b.w < 14 || b.h < 14) continue;
-      const inner = shrink(b, 4);
-      for (let i = 1; i < pts.length; i++) {
-        if (segmentIntersectsRect(pts[i - 1], pts[i], inner)) {
-          hit.add(c.ref || c.id);
-          break;
-        }
-      }
-    }
-    if (hit.size) throughParts.push(`${w.id} (${endpointText(view, w.a)} → ${endpointText(view, w.b)}) crosses ${[...hit].join(', ')}`);
   }
+  const throughParts = checks.wiresThroughParts.map(({ id, crosses }) => {
+    const w = view.items[id] as WireItem;
+    return `${id} (${endpointText(view, w.a)} → ${endpointText(view, w.b)}) crosses ${crosses.join(', ')}`;
+  });
   return { overlaps, offGrid, looseEnds, wiresThroughParts: throughParts };
 }
 
@@ -176,12 +152,13 @@ export function inspect(doc: CircuitDoc, opts: InspectOpts) {
   const wires = all.filter((i): i is WireItem => i.type === 'wire');
   const shapes = all.filter((i): i is ShapeItem => i.type === 'shape');
   const juncs = all.filter((i): i is JunctionItem => i.type === 'junction');
-  const { active, ignored } = ercIssues(doc);
+  const { active, ignored } = ercIssues(doc, nets);
   const onPage = active.filter((i) => !i.items.length || i.items.some((id) => view.items[id]));
   const layout = layoutIssues(doc, opts.page);
   const pages = docPages(doc);
-  const used = new Set(comps.map((c) => c.id));
-  const pageNets = opts.only ? nets.filter((n) => n.pins.some((p) => used.has(p.comp))) : nets.filter((n) => n.pins.some((p) => view.items[p.comp]) || n.wires.some((w) => view.items[w]));
+  const used = new Set(all.map(it => it.id));
+  const pageNets = nets.filter(n => n.pins.some(p => used.has(p.comp)) || n.wires.some(w => used.has(w)) ||
+    n.labelPins?.some(key => used.has(key.split(':')[0])));
   return {
     name: doc.name,
     page: pages.length > 1 ? { id: opts.page, name: pages.find((p) => p.id === opts.page)?.name, of: pages.map((p) => p.name) } : undefined,
@@ -210,15 +187,19 @@ export function inspect(doc: CircuitDoc, opts: InspectOpts) {
 }
 
 /** One-line health summary returned after every edit. */
-export function healthSummary(doc: CircuitDoc, page: string) {
-  const { active } = ercIssues(doc);
-  const layout = layoutIssues(doc, page);
+export function diagnostics(doc: CircuitDoc, page: string) {
+  const nets = computeNets(doc);
+  return { active: ercIssues(doc, nets).active, layout: layoutIssues(doc, page), netCount: nets.length };
+}
+
+export function healthSummary(doc: CircuitDoc, page: string, { active, layout, netCount } = diagnostics(doc, page)) {
   const view = viewDoc(doc, page);
   const items = Object.values(view.items);
   return {
+    shapes: items.filter((i) => i.type === 'shape').length,
     parts: items.filter((i) => i.type === 'component').length,
     wires: items.filter((i) => i.type === 'wire').length,
-    nets: computeNets(doc).length,
+    nets: netCount,
     erc: {
       errors: active.filter((i) => i.severity === 'error').length,
       warnings: active.filter((i) => i.severity === 'warning').length,

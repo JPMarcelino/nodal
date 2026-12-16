@@ -5,7 +5,7 @@ export const INSTRUCTIONS = `Nodal MCP: a headless schematic engine (Nodal's rea
 Coordinates: world px, x right, y DOWN, grid 10. A part's "at" is its centre. 2-pin passives are ~60-80 px long; leave 40-80 px between parts. rot 0/90/180/270 clockwise.
 Pins: "R1.2" or "U1.TRIG" = part ref + "." + pin id or name.
 
-Workflow:
+For a flowchart use circuit_build op flow with nodes and edges. For a circuit:
 1. symbols_search to find symbol ids + pin names (resistor, capacitor, led, npn, nmos, opamp, ne555, gnd, vcc, net-label...; aliases like cap, op-amp, 555 work).
 2. circuit_build with ALL ops in one call: place parts (at / beside / pin_at), then connect / net pins (auto-routed around parts). Tie pins to rails with op rail (gnd / vcc / net-label symbols placed off each pin and wired) instead of long supply wires; net-labels with the same value join nets, also across pages. Later ops may use "$0" (id of op 0), "$0.2" (pin 2 of the part op 0 placed). dry_run:true tries ops without keeping them.
 3. Read the returned health + delta {fixed, introduced}. circuit_inspect for exact pin coords/nets; circuit_check for details; fix with more ops (move, rotate, update, delete, reroute...). circuit_file undo/redo if needed.
@@ -24,7 +24,8 @@ move {ids, by:[dx,dy] | to:[x,y], detach?}   rotate {ids, deg:90|-90|180}   flip
 align {ids, mode:left|hcenter|right|top|vcenter|bottom}   distribute {ids, axis:x|y}
 update {ids, set:{value, ref, at, rot, flip, props, ...}, unset?}   swap {id, symbol}   delete {ids}
 duplicate {ids, by?:[dx,dy]}  copies with their wires, fresh refs   group {ids, name?}   ungroup {id: group id | ids}
-shape {kind:rect|zone|ellipse|polygon|line|arrow|text|ink|callout|frame, at:[x,y], size:[w,h], text?, points?, from?, to?, fill?, stroke?, fontSize?, bold?}
+flow {nodes:["Start",{id:"q",text:"Ready?",kind:"diamond"}], edges:[["Start","q"],["q","Start","Retry"]], direction?:TB|LR|BT|RL, at?} auto-layout editable nodes (rect|ellipse|diamond) + attached arrows. Use "$0.nodes.q" later.
+shape {kind:rect|zone|ellipse|polygon|line|arrow|text|ink|callout|frame, at:[x,y], size:[w,h], text?, points?, from?, to?, fill?, fillOpacity?, stroke?, dash?, align?, valign?, fontSize?, bold?} from/to accept item ids for glued arrows. Rect defaults: dashed, start/top. Or use preset:"flow-decision" in place of kind. With from+to, points are bends.
 note {text, target:"R1" | at:[x,y]}  numbered callout
 reroute {ids?}  (all wires of the page by default)   unsolder {junction | pin:"R1.2"}
 symbol {name, w, h, draw, ports, prefix?, id?}  (see symbol_define)   annotate {}  renumber refs

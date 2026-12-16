@@ -260,6 +260,28 @@ export function routeLeg(obs: RouteObstacles, from: Point, to: Point, opts: Rout
     return overlap ? len * 20 + 10 * g : len;
   };
 
+  // An aligned pair can meet at a right angle to a lead. Prefer the
+  // direct segment when it is clear, without allocating the search heap.
+  if (!opts.prevDir && (from.x === to.x || from.y === to.y)) {
+    const horizontal = from.y === to.y;
+    const d = horizontal ? (from.x < to.x ? 0 : 1) : (from.y < to.y ? 2 : 3);
+    const runs = horizontal ? obs.hRuns.get(key(from.y)) : obs.vRuns.get(key(from.x));
+    const lo = horizontal ? Math.min(from.x, to.x) : Math.min(from.y, to.y);
+    const hi = horizontal ? Math.max(from.x, to.x) : Math.max(from.y, to.y);
+    if (!runs?.some(([a,b]) => a < hi && b > lo) && !hitsSpot(from, to, d)) {
+      const blockedBody = winRects.some(r => {
+        const axis = horizontal ? r.x : r.y;
+        const span = horizontal ? r.w : r.h;
+        const across = horizontal ? from.y - r.y : from.x - r.x;
+        const depth = horizontal ? r.h : r.w;
+        if (across < -EPS || across > depth + EPS || axis + span <= lo || axis >= hi) return false;
+        // Only a terminal on its own outline can run along that edge.
+        return (across > EPS && across < depth - EPS) || !(startRects.has(r) || endRects.has(r));
+      });
+      if (!blockedBody) return [from, to];
+    }
+  }
+
   const BEND = 2 * g;
   const POSTURE = 0.25 * g;
   const PIN_DIR = 3 * g;

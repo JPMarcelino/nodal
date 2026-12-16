@@ -11,7 +11,7 @@ import { dragRotation, fromShapeFrame, HANDLE_ROT_KINDS, rectCentre, resizeInFra
 import { getSymbol, instanceSymbol } from '../model/registry';
 import { gridScale, scaleStep } from '../model/symbols/scale';
 import type { CircuitDoc, ComponentItem, Endpoint, GridStyle, Item, LabelSide, Point, Rect, ShapeItem, ShapeKind, Tool, WireItem, WireStyle } from '../model/types';
-import { buildWirePath, endpointInfo, hitWire, moveWireNode, projectAlong, snapOnSegment, unfoldSelfOverlaps, wireStyle, wireStyleFor } from '../model/wires';
+import { buildWirePath, endpointInfo, hitWire, moveWireNode, projectAlong, snapOnSegment, unfoldSelfOverlaps, wireStyleFor } from '../model/wires';
 import { computeNets, netOfWire } from '../model/netlist';
 import { buildAngledPreview, buildWirePreview, commitWire as commitWireDoc, moveWireSegment, reconnectWireEnd, sameWireTarget, wireRouter } from '../model/wireCommit';
 import { routeObstacles } from '../model/route';
@@ -23,7 +23,7 @@ import { viewDoc } from '../model/pages';
 import { pageCrossRefs } from '../model/pageRefs';
 import { alignAnchors, alignMove, rectPoints, spaceMove, type AlignIndex, type Guide, type SpaceGuide } from '../model/align';
 import { canvasActions } from '../store/canvasActions';
-import { ArrowHeadEl, ComponentView, EDITOR_PALETTE, Scene, clampTitleOffset, dashArray, hasMovableTitle, frameTag, frozenLabelOffsets, inkColor, labelBox, labelLayout, labelLook, pagePalette, partLabelRects, shapeTitle, useSceneData, wireLabelAt, wireLabelLook, type SceneData } from './Scene';
+import { ArrowHeadEl, ComponentView, EDITOR_PALETTE, Scene, clampTitleOffset, dashArray, hasMovableTitle, frameTag, frozenLabelOffsets, inkColor, labelBox, labelLayout, labelLook, pagePalette, partLabelRects, shapeTitle, useSceneData, type SceneData } from './Scene';
 import { Minimap } from './Minimap';
 import { ExplainLayer } from './ExplainLayer';
 import { inkHit } from '../model/ink';
@@ -41,7 +41,7 @@ import { marqueeHits } from '../model/marquee';
 import { gestureSlots, hitSlop, useTouchInput } from './touch';
 import { applySolder, solderActionFor } from './solder';
 import { computeHotSpots, hotSpotKey, type HotSpot } from '../model/hotspots';
-import { attachSpots, bendSlots, findGlue, isConnector, isFixed, resolveConnector, type GlueHit } from '../model/connectors';
+import { attachSpots, bendSlots, connectorLabelBox, findGlue, isConnector, isFixed, resolveConnector, type GlueHit } from '../model/connectors';
 import { libraryDrag, placeHere } from '../ui/dragState';
 import { CALLOUT_MIN_WRAP, calloutAnchor, calloutLayout, makeAnchor } from '../model/callout';
 import { focusValueField } from '../store/commands';
@@ -50,6 +50,7 @@ import { openEquation } from '../ui/EquationZone';
 import { useFitHeight } from './fitHeight';
 import { PIN_SYMBOL, nextPinName, snapPin } from '../model/symbolPage';
 import { SymbolOutline } from './SymbolOutline';
+import { buildHotSpotIndex, buildPortIndex, findNearestPort, getSceneHitIndex, queryHotSpots } from './spatialIndex';
 
 /* ------------------------------------------------------------------ */
 /* Targets                                                             */
@@ -338,13 +339,18 @@ export function Canvas() {
   );
 
   const hotSpots = useMemo(() => (gestureKind ? NO_HOTSPOTS : computeHotSpots(doc, data.polys, data.crossings)), [doc, data, gestureKind]);
+  const hotSpotIndex = useMemo(() => buildHotSpotIndex(hotSpots, doc), [hotSpots, doc]);
 
   /** Nearest hot spot under the pointer (crossings get a little extra reach for their hop arcs). */
   const hotSpotAt = (w: Point): HotSpot | null => {
+    if (!hotSpots.length) return null;
     const z = S().view.zoom;
+    const maxTol = Math.max(10 / z, doc.settings.hopSize + 2, hotSpotIndex.maxJunctionSize + 4 / z);
+    const cands = queryHotSpots(hotSpotIndex, w, maxTol);
     let best: HotSpot | null = null;
     let bd = Infinity;
-    for (const h of hotSpots) {
+    for (let i = 0; i < cands.length; i++) {
+      const h = cands[i];
       const tol = hotReach(h, z);
       const d = dist(h.pt, w);
       if (d < tol && d < bd) {
@@ -473,21 +479,14 @@ export function Canvas() {
   /* --------------------------- hit tests -------------------------- */
 
 
+  const portIndex = useMemo(() => buildPortIndex(ports), [ports]);
+
   const findPort = useCallback(
     (p: Point, exclude?: string): PortInfo | null => {
-      let best: PortInfo | null = null;
-      let bd = Math.max(8, 10 / S().view.zoom) * hitSlop();
-      for (const pi of ports) {
-        if (exclude && pi.comp === exclude) continue;
-        const d = dist(pi.pt, p);
-        if (d < bd) {
-          bd = d;
-          best = pi;
-        }
-      }
-      return best;
+      const maxDist = Math.max(8, 10 / S().view.zoom) * hitSlop();
+      return findNearestPort(portIndex, p, maxDist, exclude);
     },
-    [ports],
+    [portIndex],
   );
 
   const portDir = (pi: PortInfo): Point => {
@@ -503,28 +502,30 @@ export function Canvas() {
       const pi = findPort(raw);
       if (pi) return { kind: 'port', comp: pi.comp, port: pi.port, pt: pi.pt, dir: portDir(pi) };
       const t = Math.max(6, 9 / z) * hitSlop();
-      for (const it of Object.values(d.items)) {
-        if (it.hidden || it.locked) continue;
-        if (it.type === 'junction' && dist(it, raw) < t) return { kind: 'junction', id: it.id, pt: { x: it.x, y: it.y } };
+      const idx = getSceneHitIndex(d, data.polys);
+      for (const j of idx.junctions.queryPoint(raw, t)) {
+        if (!j.item.locked && dist(j.item, raw) < t) return { kind: 'junction', id: j.item.id, pt: { x: j.item.x, y: j.item.y } };
       }
-      for (const it of Object.values(d.items)) {
-        if (it.type !== 'wire' || it.id === excludeWire || it.hidden || it.locked) continue;
-        for (const end of ['a', 'b'] as const) {
-          const ep = it[end];
-          if (ep.kind === 'free' && dist(ep, raw) < t) return { kind: 'wireEnd', wire: it.id, end, pt: { x: ep.x, y: ep.y } };
+      for (const fe of idx.freeWireEnds.queryPoint(raw, t)) {
+        if (fe.wire !== excludeWire && dist(fe.pt, raw) < t) return { kind: 'wireEnd', wire: fe.wire, end: fe.end, pt: fe.pt };
+      }
+      const wireTol = Math.max(4, 6 / z);
+      const wireCands = idx.wires.queryPoint(raw, wireTol);
+      if (wireCands.length > 0) {
+        const polys = new Map<string, Point[]>();
+        for (let i = 0; i < wireCands.length; i++) {
+          const w = wireCands[i];
+          if (w.id === excludeWire || w.item.locked) continue;
+          polys.set(w.id, w.pts);
         }
-      }
-      const polys = new Map(data.polys);
-      if (excludeWire) polys.delete(excludeWire);
-      for (const [id] of polys) {
-        const it = d.items[id];
-        if (it?.hidden || it?.locked) polys.delete(id);
-      }
-      const hit = hitWire(polys, raw, Math.max(4, 6 / z));
-      if (hit) {
-        const pts = polys.get(hit.wire)!;
-        const pt = snapOn ? snapOnSegment(hit.pt, pts[hit.seg], pts[hit.seg + 1], grid) : hit.pt;
-        return { kind: 'wire', wire: hit.wire, seg: hit.seg, pt };
+        if (polys.size > 0) {
+          const hit = hitWire(polys, raw, wireTol);
+          if (hit) {
+            const pts = polys.get(hit.wire)!;
+            const pt = snapOn ? snapOnSegment(hit.pt, pts[hit.seg], pts[hit.seg + 1], grid) : hit.pt;
+            return { kind: 'wire', wire: hit.wire, seg: hit.seg, pt };
+          }
+        }
       }
       return { kind: 'grid', pt: sp(raw) };
     },
@@ -539,10 +540,9 @@ export function Canvas() {
       const d = vdoc();
       const z = S().view.zoom;
       const t = (6 / z) * hitSlop();
-      // locked items stay selectable (to inspect or unlock them); they just don't move or edit
-      const items = Object.values(d.items).filter((i) => !i.hidden);
+      const idx = getSceneHitIndex(d, data.polys);
       // frames are not drawn (so not clickable) while presenting
-      const shapes = items.filter((i): i is ShapeItem => i.type === 'shape' && (X().presenting === null || i.kind !== 'frame'));
+      const presentingNow = X().presenting !== null;
       /**
        * 'strong' for a hit on what the shape visibly draws; 'weak' for a click
        * inside a see-through fill (tinted zones, highlighter), which never
@@ -557,7 +557,9 @@ export function Canvas() {
         if (s.kind === 'frame' && pointInRect(p, frameTag(s), 2)) return 'strong';
         if (s.kind === 'line' || s.kind === 'arrow') {
           // along the drawn path: bends, elbows and curves, glued ends where their targets are
-          const f = resolveConnector(d, s).flat;
+          const path = resolveConnector(d, s);
+          if (s.text && pointInRect(p, connectorLabelBox(s, path.mid))) return 'strong';
+          const f = path.flat;
           let best = Infinity;
           for (let i = 0; i < f.length - 1; i++) best = Math.min(best, projectOnSegment(p, f[i], f[i + 1]).d);
           return best < t + s.strokeWidth && 'strong';
@@ -584,21 +586,42 @@ export function Canvas() {
         return s.fillOpacity > 0 && (seeThrough ? 'weak' : 'strong');
       };
       const out: string[] = [];
-      for (const it of items) if (it.type === 'junction' && dist(it, p) < Math.max(t, (it.size ?? d.settings.junctionSize) + 2)) out.push(it.id);
+      const jPad = Math.max(t, idx.maxJunctionRadius);
+      for (const j of idx.junctions.queryPoint(p, jPad)) {
+        if (dist(j.item, p) < Math.max(t, j.radius)) out.push(j.item.id);
+      }
       // shapes, parts and wires in their shared stacking order, front first (as drawn)
       const rank = drawOrderCached(d);
       const strong: string[] = [];
       const weak: string[] = [];
-      for (const s of shapes) {
+      for (const entry of idx.shapes.queryPoint(p, t)) {
+        const s = entry.item;
+        if (presentingNow && s.kind === 'frame') continue;
         const h = shapeHit(s);
         if (h) (h === 'weak' ? weak : strong).push(s.id);
       }
-      for (const c of items) if (c.type === 'component' && pointInRect(p, itemBounds(d, c)!, 1)) strong.push(c.id);
-      for (const [id, pts] of data.polys) {
-        if (!d.items[id] || d.items[id].hidden) continue;
+      for (const entry of idx.components.queryPoint(p, 1)) {
+        if (pointInRect(p, entry.bounds, 1)) strong.push(entry.item.id);
+      }
+      const wireTol = Math.max(4, t);
+      for (const entry of idx.wires.queryPoint(p, wireTol)) {
+        if (!pointInRect(p, entry.bounds, wireTol)) continue;
+        const pts = entry.pts;
         let best = Infinity;
-        for (let i = 0; i < pts.length - 1; i++) best = Math.min(best, projectOnSegment(p, pts[i], pts[i + 1]).d);
-        if (best <= Math.max(4, t)) strong.push(id);
+        for (let i = 0; i < pts.length - 1; i++) {
+          const a = pts[i];
+          const b = pts[i + 1];
+          if (
+            p.x < Math.min(a.x, b.x) - wireTol ||
+            p.x > Math.max(a.x, b.x) + wireTol ||
+            p.y < Math.min(a.y, b.y) - wireTol ||
+            p.y > Math.max(a.y, b.y) + wireTol
+          ) {
+            continue;
+          }
+          best = Math.min(best, projectOnSegment(p, a, b).d);
+        }
+        if (best <= wireTol) strong.push(entry.id);
       }
       const front = (a: string, b: string) => rank.get(b)! - rank.get(a)!;
       out.push(...strong.sort(front), ...weak.sort(front));
@@ -633,19 +656,7 @@ export function Canvas() {
 
   /** Wire whose (visible) net label text is under the pointer. */
   const hitWireLabel = useCallback(
-    (p: Point): string | null => {
-      const d = vdoc();
-      for (const it of Object.values(d.items)) {
-        if (it.type !== 'wire' || !it.label || it.labelHidden || it.hidden || it.locked || d.settings.hideWireLabels) continue;
-        const spot = wireLabelAt(it, data.polys.get(it.id) ?? [], wireStyle(d, it).width);
-        if (!spot) continue;
-        const look = wireLabelLook(it);
-        const m = measureRich(look.text, look.size, look.weight, look.st.font, look.st.italic);
-        const x = spot.anchor === 'start' ? spot.x : spot.anchor === 'middle' ? spot.x - m.w / 2 : spot.x - m.w;
-        if (pointInRect(p, { x, y: spot.y - look.size, w: m.w, h: look.size * 1.3 }, 2)) return it.id;
-      }
-      return null;
-    },
+    (p: Point): string | null => getSceneHitIndex(vdoc(), data.polys).hitWireLabel(p),
     [data],
   );
 
@@ -2768,14 +2779,15 @@ export function Canvas() {
           )}
 
           {/* group names, faint, just above each group */}
-          {tags.map((t) => {
-            const on = selectedGroup(doc, selection, scope) === t.id;
-            return (
-              <text key={`tag-${t.id}`} x={t.x} y={t.y - 6 / z} fontSize={TAG_SIZE / z} className={on ? 'group-tag active' : 'group-tag'}>
-                {t.name}
-              </text>
-            );
-          })}
+          {tags.length > 0 &&
+            (() => {
+              const activeGroup = selectedGroup(doc, selection, scope);
+              return tags.map((t) => (
+                <text key={`tag-${t.id}`} x={t.x} y={t.y - 6 / z} fontSize={TAG_SIZE / z} className={activeGroup === t.id ? 'group-tag active' : 'group-tag'}>
+                  {t.name}
+                </text>
+              ));
+            })()}
 
           {/* hover */}
           {/* (a solder dot whose ring is filling or open already shows it is hovered: no square box over the ring) */}
@@ -2987,43 +2999,48 @@ export function Canvas() {
             );
           })()}
           {(tool === 'select' || tool === 'node' || tool === 'solder') && !g && !placing && !exportAreaJob &&
-            hotSpots.map((h) => {
-              if (tool === 'solder' && !solderActionFor(h)) return null;
+            (() => {
               const reach = 90 / z;
-              const d = dist(h.pt, cursor);
-              const key = hotSpotKey(h);
-              // the solder tool's own preview stands in for the hint ring on the spot it would change
-              if (solderPreview && hotSpotKey(solderPreview) === key) return null;
-              const open = hotMenu && hotSpotKey(hotMenu) === key;
-              const pending = hotPending === key;
-              if (d > reach && !open) return null;
-              const r = h.kind === 'junction'
-                ? Math.max(((doc.items[h.id] as { size?: number } | undefined)?.size ?? doc.settings.junctionSize) + 3, 6 / z)
-                : h.kind === 'end' ? 5 / z : 7 / z;
-              return (
-                <g
-                  key={key}
-                  className={open ? 'hot-ring open' : pending ? 'hot-ring pending' : 'hot-ring'}
-                  style={{ opacity: open || pending ? 1 : 0.55 * (1 - d / reach), ['--hot-dwell' as string]: `${HOT_DWELL}ms` }}
-                >
-                  {/* a soft disc swells inside the ring as it fills, and stays while the menu is open. Both
-                      are always drawn (empty) so leaving mid-fill can drain them back instead of blinking out */}
-                  <circle cx={h.pt.x} cy={h.pt.y} r={r} className="hot-ring-disc" />
-                  <circle cx={h.pt.x} cy={h.pt.y} r={r} className="hot-ring-base" strokeWidth={1.2 / z} />
-                  {tool !== 'solder' && (
-                    <circle
-                      cx={h.pt.x}
-                      cy={h.pt.y}
-                      r={r}
-                      className="hot-ring-fill"
-                      strokeWidth={1.6 / z}
-                      transform={`rotate(-90 ${h.pt.x} ${h.pt.y})`}
-                      style={{ ['--hot-len' as string]: `${2 * Math.PI * r}px` }}
-                    />
-                  )}
-                </g>
-              );
-            })}
+              const nearby = queryHotSpots(hotSpotIndex, cursor, reach);
+              const openKey = hotMenu ? hotSpotKey(hotMenu) : null;
+              const list = hotMenu && !nearby.some((h) => hotSpotKey(h) === openKey) ? [...nearby, hotMenu] : nearby;
+              return list.map((h) => {
+                if (tool === 'solder' && !solderActionFor(h)) return null;
+                const d = dist(h.pt, cursor);
+                const key = hotSpotKey(h);
+                // the solder tool's own preview stands in for the hint ring on the spot it would change
+                if (solderPreview && hotSpotKey(solderPreview) === key) return null;
+                const open = openKey !== null && openKey === key;
+                const pending = hotPending === key;
+                if (d > reach && !open) return null;
+                const r = h.kind === 'junction'
+                  ? Math.max(((doc.items[h.id] as { size?: number } | undefined)?.size ?? doc.settings.junctionSize) + 3, 6 / z)
+                  : h.kind === 'end' ? 5 / z : 7 / z;
+                return (
+                  <g
+                    key={key}
+                    className={open ? 'hot-ring open' : pending ? 'hot-ring pending' : 'hot-ring'}
+                    style={{ opacity: open || pending ? 1 : 0.55 * (1 - d / reach), ['--hot-dwell' as string]: `${HOT_DWELL}ms` }}
+                  >
+                    {/* a soft disc swells inside the ring as it fills, and stays while the menu is open. Both
+                        are always drawn (empty) so leaving mid-fill can drain them back instead of blinking out */}
+                    <circle cx={h.pt.x} cy={h.pt.y} r={r} className="hot-ring-disc" />
+                    <circle cx={h.pt.x} cy={h.pt.y} r={r} className="hot-ring-base" strokeWidth={1.2 / z} />
+                    {tool !== 'solder' && (
+                      <circle
+                        cx={h.pt.x}
+                        cy={h.pt.y}
+                        r={r}
+                        className="hot-ring-fill"
+                        strokeWidth={1.6 / z}
+                        transform={`rotate(-90 ${h.pt.x} ${h.pt.y})`}
+                        style={{ ['--hot-len' as string]: `${2 * Math.PI * r}px` }}
+                      />
+                    )}
+                  </g>
+                );
+              });
+            })()}
 
           {/* hovered port */}
           {hover.port && (g ? g.kind === 'wire' : tool !== 'select') && <circle cx={hover.port.pt.x} cy={hover.port.pt.y} r={6 / z + 2} className="port-hover" strokeWidth={2 / z} />}

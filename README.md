@@ -162,17 +162,19 @@ Write `$…$` for inline maths or `$$…$$` for display maths in free text, zone
 - Named versions are kept forever; automatic ones thin out over time (recent ones, then one per hour, then one per day for a month).
 
 ### AI agents
+For a [flowchart](src/mcp/README.md#draw-a-flowchart-with-circuit_build), give the standalone server named nodes and labelled edges in a single `flow` operation. It lays out branches and feedback loops, then creates editable shapes and attached arrows.
+
 Two agent workflows, with **different MCP server names**, so you can install both without one overwriting the other.
 
 | | **Standalone headless — `nodal`** | **Live editor bridge — `nodal-editor`** |
 | --- | --- | --- |
-| What runs | `nodal-mcp.mjs`: one ~440 KB file (Node ≥ 18, no npm packages), no app or browser needed | `nodal-agent.mjs`: a local bridge that drives a Nodal window you have open |
+| What runs | `nodal-mcp.mjs`: one ~510 KB file (Node ≥ 18, no npm packages), no app or browser needed | `nodal-agent.mjs`: a local bridge that drives a Nodal window you have open |
 | Best for | Claude Code, Codex, Cursor, Claude Desktop and other MCP clients that just need a circuit built and checked | Watching and steering an agent inside the full editor, with KiCad symbols and every drawing tool |
 | Tools | 11 lean tools; `circuit_build` places and wires a whole schematic in one atomic call | 109 methods + `bridge_status` = **110 MCP tools** |
 | Seeing it | `circuit_view` with `grid` / `annotate` vision overlays, plus a live browser **review window** | The real canvas, `doc.inspect`, and `doc.screenshot` with `viewport` / `grid` / `annotate` |
 | Install | `claude mcp add nodal …` | `claude mcp add nodal-editor …` |
 
-- **Standalone headless (`nodal`) — the best default for Claude Code / Codex / Cursor / Claude Desktop.** One ~440 KB file (Node ≥ 18, no npm packages) runs Nodal's real circuit engine headless — symbol library and DSL, routing around parts, junctions, nets, rule check, SVG/SPICE/KiCad/BOM/DXF export, undo — behind 11 lean tools. `circuit_build` is a single atomic call with `pin_at` and `beside` placement, `rail` tying pins to supplies, `duplicate`, `group`/`ungroup`, `dry_run`, and a health delta `{fixed, introduced}`. `circuit_view` adds `grid` and `annotate` vision overlays (coordinate rulers, pin labels, ref/coord tags, ERC circles). It also serves a live browser **review window** on `127.0.0.1`: watch the circuit update, use the interactive **ERC · N** popover and click an issue to zoom to it, hover pins for their net, click a pin or wire to highlight its whole net, see live change pulsing (green added, blue modified), double-click pinned notes to edit and drag their pins, undo/redo your markup (including erased and cleared marks), and download the circuit as `.nodal` or SVG in one click. One line installs it ([details](src/mcp/README.md)):
+- **Standalone headless (`nodal`) — the best default for Claude Code / Codex / Cursor / Claude Desktop.** One ~510 KB file (Node ≥ 18, no npm packages) runs Nodal's real circuit engine headless — symbol library and DSL, routing around parts, junctions, nets, rule check, SVG/SPICE/KiCad/BOM/DXF export, undo — behind 11 lean tools. `circuit_build` is a single atomic call with `pin_at` and `beside` placement, `rail` tying pins to supplies, `duplicate`, `group`/`ungroup`, `dry_run`, and a health delta `{fixed, introduced}`. `circuit_view` adds `grid` and `annotate` vision overlays (coordinate rulers, pin labels, ref/coord tags, ERC circles). It also serves a live browser **review window** on `127.0.0.1`: watch the circuit update, use the interactive **ERC · N** popover and click an issue to zoom to it, hover pins for their net, click a pin or wire to highlight its whole net, see live change pulsing (green added, blue modified), double-click pinned notes to edit and drag their pins, undo/redo your markup (including erased and cleared marks), and download the circuit as `.nodal` or SVG in one click. One line installs it ([details](src/mcp/README.md)):
   ```bash
   mkdir -p ~/.nodal && curl -fsSLo ~/.nodal/nodal-mcp.mjs https://jpmarcelino.github.io/nodal/nodal-mcp.mjs && claude mcp add nodal -- node ~/.nodal/nodal-mcp.mjs
   ```

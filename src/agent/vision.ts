@@ -1,7 +1,7 @@
 import { docBounds, itemBounds } from '../model/doc';
 import { runErc, splitIgnored } from '../model/erc';
-import { rectsIntersect, segmentIntersectsRect } from '../model/geometry';
-import { computeNets } from '../model/netlist';
+import { layoutChecks } from '../model/layoutChecks';
+import { netIndex, computeNets } from '../model/netlist';
 import { resolvePage, viewDoc } from '../model/pages';
 import { instanceSymbol } from '../model/registry';
 import type { CircuitDoc, ComponentItem, JunctionItem, Rect, WireItem } from '../model/types';
@@ -27,16 +27,15 @@ export function inspectLayout(doc: CircuitDoc, page: string, includeErc = true) 
   const junctions = items.filter((i): i is JunctionItem => i.type === 'junction');
 
   // Parts with pin positions and net names
-  const partBoxes: { id: string; ref: string; box: Rect }[] = [];
+  const pinNets = netIndex(nets);
   const parts = comps.map((c) => {
     const def = instanceSymbol(view, c);
     const b = itemBounds(view, c);
-    if (b) partBoxes.push({ id: c.id, ref: c.ref, box: b });
     const pins = def.ports.map((p) => {
       const pos = portPosition(view, c, p.id)!;
-      const net = nets.find((n) => n.pins.some((q) => q.comp === c.id && q.port === p.id));
+      const net = pinNets.get(`${c.id}:${p.id}`);
       const side = pos.dir.x < 0 ? 'left' : pos.dir.x > 0 ? 'right' : pos.dir.y < 0 ? 'top' : 'bottom';
-      return { id: p.id, name: p.name, x: r1(pos.pt.x), y: r1(pos.pt.y), side, net: net?.name ?? null };
+      return { id: p.id, name: p.name, x: r1(pos.pt.x), y: r1(pos.pt.y), side, net: net ?? null };
     });
     return {
       id: c.id,
@@ -52,19 +51,7 @@ export function inspectLayout(doc: CircuitDoc, page: string, includeErc = true) 
     };
   });
 
-  // Detect overlapping component bounding boxes (shrunk slightly so touching edges don't false-positive)
-  const overlaps: { a: string; b: string }[] = [];
-  const shrink = (r: Rect, m: number): Rect => ({ x: r.x + m, y: r.y + m, w: Math.max(0, r.w - 2 * m), h: Math.max(0, r.h - 2 * m) });
-  for (let i = 0; i < partBoxes.length; i++) {
-    const ai = shrink(partBoxes[i].box, 3);
-    if (ai.w <= 0 || ai.h <= 0) continue;
-    for (let j = i + 1; j < partBoxes.length; j++) {
-      const bj = shrink(partBoxes[j].box, 3);
-      if (bj.w > 0 && bj.h > 0 && rectsIntersect(ai, bj)) {
-        overlaps.push({ a: partBoxes[i].ref || partBoxes[i].id, b: partBoxes[j].ref || partBoxes[j].id });
-      }
-    }
-  }
+  const { overlaps, wiresThroughParts } = layoutChecks(view, items);
 
   // Detect off-grid components / junctions
   const isOff = (v: number) => Math.abs(v - Math.round(v / grid) * grid) > 0.25;
@@ -85,19 +72,6 @@ export function inspectLayout(doc: CircuitDoc, page: string, includeErc = true) 
       const last = pts[pts.length - 1];
       danglingWires.push({ id: w.id, end: 'b', x: r1(last.x), y: r1(last.y) });
     }
-  }
-
-  // Wires drawn straight through a part's body (rails, labels and tiny parts sit on wires on purpose)
-  const wiresThroughParts: { id: string; crosses: string[] }[] = [];
-  const bodies = comps.flatMap((c) => {
-    const b = itemBounds(view, c);
-    if (!b || instanceSymbol(view, c).prefix.startsWith('#') || b.w < 14 || b.h < 14) return [];
-    return [{ c, inner: shrink(b, 4) }];
-  });
-  for (const w of wires) {
-    const pts = wirePolyline(view, w);
-    const hit = bodies.filter(({ inner }) => pts.some((q, i) => i > 0 && segmentIntersectsRect(pts[i - 1], q, inner))).map(({ c }) => c.ref || c.id);
-    if (hit.length) wiresThroughParts.push({ id: w.id, crosses: hit });
   }
 
   // User's live viewport & selection context
@@ -133,7 +107,7 @@ export function inspectLayout(doc: CircuitDoc, page: string, includeErc = true) 
   };
 
   if (includeErc) {
-    const { active, ignored } = splitIgnored(runErc(doc), doc.settings.ercIgnored);
+    const { active, ignored } = splitIgnored(runErc(doc, nets), doc.settings.ercIgnored);
     const onPage = active.filter((i) => !i.items.length || i.items.some((id) => view.items[id]));
     out.erc = {
       errors: onPage.filter((i) => i.severity === 'error').length,
