@@ -70,6 +70,6 @@ export function agentSetupPrompt(os: HostOs = hostOs()): string {
     `   ${s.call} components.place "@params.json"   (params from a JSON file — avoids shell quoting; "-" reads them from stdin)`,
     `   Or HTTP: POST http://127.0.0.1:${port}/rpc with body {"method": "...", "params": {...}} and header "Authorization: Bearer <token>" (token: ${s.token}).`,
     '   Or register it as an MCP server: command "node", args ["<full path of nodal-agent.mjs>", "mcp"] (then you need not start it yourself).',
-    '4. Begin with session.start {"name": "<your name>", "goal": "<what you will do>"}, and end with session.done {"summary": "..."}. Use session.say to tell me what you are doing, doc.inspect to check layout (overlaps, pins, wires through parts), doc.screenshot to look at the drawing, and check.run to verify the wiring. Pins can be written "R1.2" in wires.connect / wires.net.',
+    '4. Begin with session.start {"name": "<your name>", "goal": "<what you will do>"}, and end with session.done {"summary": "..."}. Use session.say to tell me what you are doing, doc.inspect to check layout (overlaps, pins, wires through parts), doc.screenshot to look at the drawing, and check.run only if I ask for electrical verification. Pins can be written "R1.2" in wires.connect / wires.net.',
   ].join('\n');
 }

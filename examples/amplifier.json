@@ -1,0 +1,18 @@
+{"ops":[
+    {"op":"visibility","refs":true,"values":true},
+ {"op":"place","symbol":"opamp","ref":"U1","value":"LM358","at":[300,200]},
+ {"op":"place","symbol":"resistor","ref":"Rg","value":"1kΩ","at":[140,180]},
+ {"op":"place","symbol":"resistor","ref":"Rf","value":"10kΩ","at":[300,50]},
+ {"op":"place","symbol":"gnd","pin_at":{"pin":"GND","at":[100,220]}},
+ {"op":"wire","points":[[100,180],[100,220]]},
+ {"op":"wire","points":[[180,180],[260,180]]},
+ {"op":"junction","at":[220,180]},
+ {"op":"wire","points":[[220,180],[220,50],[260,50]]},
+ {"op":"wire","points":[[340,50],[400,50],[400,200]]},
+ {"op":"wire","points":[[150,220],[260,220]],"label":"Vin"},
+ {"op":"wire","points":[[340,200],[480,200]],"label":"Vout"},
+ {"op":"junction","at":[400,200]},
+ {"op":"rail","pins":["U1.V+"],"symbol":"vcc","value":"+15V","gap":20},
+ {"op":"rail","pins":["U1.V-"],"symbol":"vee","value":"−15V","gap":20},
+ {"op":"shape","kind":"text","at":[110,320],"size":[220,24],"text":"Av = 1 + Rf / Rg = 11","fontSize":14}
+]}

@@ -42,7 +42,8 @@ export function createDoc(name = 'Untitled circuit'): CircuitDoc {
     version: 1,
     id: uid('d'),
     name,
-    settings: structuredClone(DEFAULT_SETTINGS),
+    // Old files without hide switches retain their original label visibility.
+    settings: { ...structuredClone(DEFAULT_SETTINGS), hideRefs: true, hideValues: true },
     items: {},
     groups: {},
     symbols: {},
@@ -211,8 +212,8 @@ export function makeComponent(doc: CircuitDoc, symbolId: string, x: number, y: n
     value: def.value ?? '',
     props,
     showRef: !def.hideLabels,
-    // values start hidden (net names on labels and rails always show)
-    showValue: !!def.valueIsLabel,
+    // Let the document switches reveal newly placed parts in one action.
+    showValue: !!def.valueIsLabel || (!def.hideLabels && doc.settings.hideValues !== undefined),
   };
 }
 

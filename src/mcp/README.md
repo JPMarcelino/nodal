@@ -57,8 +57,8 @@ port when that is busy; `viewer_open` tells the agent the URL (with its key) to 
 
 | tool | what it does |
 | --- | --- |
-| `circuit_inspect` | parts with exact pin coordinates and nets, nets as pin lists, ERC and layout issues (overlaps, off-grid items, loose ends, wires through parts), the human's grounded markup; `detail:"full"` adds wires, junctions and shapes |
-| `circuit_build` | atomic batch of ops (`place`, `connect`, `net`, `wire`, `junction`, `label`, `move`, `rotate`, `flip`, `align`, `distribute`, `update`, `swap`, `delete`, `shape`, `note`, `reroute`, `unsolder`, `symbol`, `annotate`). `place` supports `pin_at` (put a named pin at a point) and `beside` (place next to another part); `rail` ties pins to gnd / vcc / net-label symbols; `duplicate` copies parts with their wires; `group` / `ungroup`; `dry_run` tries the ops without keeping them. Every call returns per-op results, the circuit health and the delta `{fixed, introduced}`; `"$0"` / `"$0.2"` refer to earlier ops; any error rolls everything back |
+| `circuit_inspect` | parts with exact pin coordinates and nets, nets as pin lists, layout issues (overlaps, label collisions, off-grid items, wires through parts), optional ERC and loose ends via `electrical:true`, the human's grounded markup; `detail:"full"` adds wires, junctions and shapes |
+| `circuit_build` | atomic batch of ops (`schematic`, `visibility`, `flow`, `place`, `connect`, `net`, `wire`, `junction`, `label`, `move`, `rotate`, `flip`, `align`, `distribute`, `update`, `swap`, `delete`, `shape`, `note`, `reroute`, `unsolder`, `symbol`, `annotate`). `place` supports `pin_at` (put a named pin at a point) and `beside` (place next to another part); `rail` ties pins to gnd / vcc / net-label symbols; `duplicate` copies parts with their wires; `group` / `ungroup`; `dry_run` tries the ops without keeping them. Every call returns per-op results, the circuit health and the delta `{fixed, introduced}`; `"$0"` / `"$0.2"` refer to earlier ops; any error rolls everything back |
 | `circuit_check` | full ERC (with ignore / unignore keys), netlist and layout diagnostics |
 | `circuit_export` | `svg`, `png` (via a viewer tab), `spice`, `kicad`, `bom`, `dxf`, `nodal`; optional `path`. `ids` works across `svg`, `png`, `spice`, `kicad`, `bom` and `dxf`, and `max_size` caps the longest side of a PNG |
 | `circuit_view` | picture of the page with the human's sketches and notes on top (PNG when a viewer tab is open, else SVG); `grid` adds world-coordinate rulers, `annotate` adds ref/(x,y) tags, pin labels and ERC circles; `ids` crops, `max_size` caps the PNG |
@@ -72,6 +72,30 @@ port when that is busy; `viewer_open` tells the agent the URL (with its key) to 
 Resources: `nodal://circuit/{inspect,svg,nets,erc,file}`, `nodal://human/annotations`,
 `nodal://docs/{guide,ops,symbol-dsl}`. Whenever the human adds something the agent has not
 read, every tool result carries a short `_human_feedback` hint.
+
+## Draw circuits on a grid
+
+Try the [two-stage filter](../../examples/ladder.json), [amplifier](../../examples/amplifier.json) or [LED flasher](../../examples/astable.json).
+From a checkout, use a fresh filename for each example.
+
+```sh
+npm run build:mcp
+node dist-mcp/nodal-mcp.mjs call circuit_build "$(cat examples/ladder.json)" -f filter.nodal
+node dist-mcp/nodal-mcp.mjs call circuit_export '{"format":"svg","path":"filter.svg"}' -f filter.nodal
+```
+
+The `schematic` op takes named grid points in `nodes` and a list of `branches`.
+Use `[from,to]` for wire and `[from,to,ref,value,symbol?]` for a two-pin part.
+The first pin faces the starting point. R, C, L, D, V and LED references infer
+the symbol. Use aligned endpoints and a corner node for each bend. The default
+`step` is 160 pixels and `at` sets the origin. `grounds` lists nodes with a
+ground symbol below them. `labels` maps nodes to free-text captions.
+Use `place` and `connect` for multi-pin symbols or custom routing.
+
+New drawings hide instance names and values. Add
+`{"op":"visibility","refs":true,"values":true}` to reveal them across the document.
+Electrical checks are optional. Request `electrical:true` in build or inspect,
+or use `circuit_check` for a full report.
 
 ## Draw a flowchart with circuit_build
 

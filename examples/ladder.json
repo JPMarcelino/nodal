@@ -1,0 +1,5 @@
+{"ops":[{"op":"schematic",
+  "nodes":{"in":[0,0],"mid":[1,0],"out":[2,0],"a":[1,1],"b":[2,1]},
+  "branches":[["in","mid","R1","1 kΩ"],["mid","out","R2","4.7 kΩ"],["mid","a","C1","100 nF"],["out","b","C2","22 nF"]],
+  "labels":{"in":"Vin","out":"Vout"},"grounds":["a","b"]
+}]}

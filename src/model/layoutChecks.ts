@@ -1,5 +1,6 @@
 import { itemBounds } from './doc';
 import { polylineBounds, rectsIntersect, segmentIntersectsRect } from './geometry';
+import { partLabelRects } from './labels';
 import { instanceSymbol } from './registry';
 import type { CircuitDoc, Item, Point, Rect } from './types';
 import { wirePolyline } from './wires';
@@ -8,15 +9,26 @@ const inset = (r: Rect, m: number) => ({ x: r.x + m, y: r.y + m, w: r.w - 2*m, h
 
 /** Check only nearby pairs. Keep diagnostic order stable even if an item moves. */
 export function layoutChecks(view: CircuitDoc, items: Item[]) {
-  type Entry = { box: Rect; index: number; name: string; inner?: Rect; pts?: Point[]; shape?: boolean };
+  type Entry = { box: Rect; index: number; name: string; inner?: Rect; pts?: Point[]; shape?: boolean; label?: boolean };
   const entries: Entry[] = [];
   const overlaps: [Entry, Entry][] = [];
+  const labelCollisions: string[] = [];
   const hits = new Map<Entry, Entry[]>();
   items.forEach((it, index) => {
     if (it.hidden) return;
     if (it.type === 'wire') {
       const pts = wirePolyline(view, it);
       if (pts.length > 1) entries.push({ box: polylineBounds(pts), index, name: it.id, pts });
+      return;
+    }
+    if (it.type === 'component') {
+      for (const { rect, which } of partLabelRects(view, it)) {
+        entries.push({ box: inset(rect, 1), index, name: `${it.ref}.${which}`, label: true });
+      }
+    }
+    if (it.type === 'shape' && it.kind === 'text') {
+      const box = itemBounds(view, it);
+      if (box) entries.push({ box: inset(box, 1), index, name: it.id, label: true });
       return;
     }
     const shape = it.type === 'shape' && !it.container && ['rect', 'ellipse', 'polygon'].includes(it.kind);
@@ -34,6 +46,13 @@ export function layoutChecks(view: CircuitDoc, items: Item[]) {
       const b = entries[j];
       if (b.box.x > a.box.x + a.box.w) break;
       if (!rectsIntersect(a.box, b.box)) continue;
+      if (a.label || b.label) {
+        const [text, other] = a.label ? [a, b] : [b, a];
+        if (other.shape || (text.index === other.index && !other.label)) continue;
+        if (other.pts && !other.pts.some((q, k, pts) => k > 0 && segmentIntersectsRect(pts[k - 1], q, text.box))) continue;
+        labelCollisions.push(`${text.name} / ${other.name}`);
+        continue;
+      }
       if (!a.pts && !b.pts) {
         // Outlines drawn around components are intentional.
         if (a.shape === b.shape) overlaps.push(order(a,b) < 0 ? [a,b] : [b,a]);
@@ -47,6 +66,7 @@ export function layoutChecks(view: CircuitDoc, items: Item[]) {
     }
   }
   return {
+    labelCollisions,
     overlaps: overlaps.sort(([a,b],[c,d]) => order(a,c) || order(b,d)).map(([a,b]) => ({ a: a.name, b: b.name })),
     wiresThroughParts: [...hits.keys()].sort(order).map(w => ({ id: w.name, crosses: hits.get(w)!.sort(order).map(c => c.name) })),
   };

@@ -80,7 +80,7 @@ The panel is a draggable HUD — drag its header anywhere on the canvas; double-
 
 ## Methods
 
-`nodal.describe` returns the guide and every method with its parameters. `node nodal-agent.mjs methods` lists them, and `schema` prints the MCP tool schemas. There are **109 methods**, plus the `bridge_status` MCP tool = **110 MCP tools**.
+`nodal.describe` returns the guide and every method with its parameters. `node nodal-agent.mjs methods` lists them, and `schema` prints the MCP tool schemas. There are **110 methods**, plus the `bridge_status` MCP tool = **111 MCP tools**.
 
 **nodal**: `describe`, `ping`
 
@@ -90,7 +90,7 @@ The panel is a draggable HUD — drag its header anywhere on the canvas; double-
 
 **user** (acts on the user's view, on purpose): `select`, `show`, `setPage`, `setFollow`
 
-**doc**: `get`, `summary`, `inspect` (full layout diagnostics: overlapping parts, off-grid items, loose wire ends, wires through part bodies, plus ERC), `new`, `load`, `rename`, `settings`, `setSettings`, `insert`, `save`, `export` (svg / png / dxf / spice / kicad / bom / json), `screenshot` (PNG, which MCP clients receive as an image; `viewport` captures exactly what the user sees, `grid` adds coordinate rulers, `annotate` adds ref/(x,y), pin and ERC badges, `ids` / `rect` crop the shot), `stats`
+**doc**: `get`, `summary`, `inspect` (full layout diagnostics: overlapping parts, off-grid items, label collisions, wires through part bodies, optional loose ends and ERC with `includeErc:true`), `new`, `load`, `rename`, `settings`, `setSettings`, `insert`, `save`, `export` (svg / png / dxf / spice / kicad / bom / json), `screenshot` (PNG, which MCP clients receive as an image; `viewport` captures exactly what the user sees, `grid` adds coordinate rulers, `annotate` adds ref/(x,y), pin and ERC badges, `ids` / `rect` crop the shot), `stats`
 
 **pages**: `list`, `add`, `rename`, `delete`, `duplicate`, `move`
 
@@ -98,7 +98,7 @@ The panel is a draggable HUD — drag its header anywhere on the canvas; double-
 
 **groups**: `list`, `create`, `ungroup`, `rename`
 
-**components**: `place`, `placeMany`, `ports`, `setSymbol`, `annotate`. `place` and `placeMany` accept `at: {x, y}` or `beside: {of, side, gap}`, return pins with absolute positions, and suggest close symbol ids for a typo. Methods that take a part id also accept its reference in any case (`ports`, `setSymbol`, …).
+**components**: `schematic` (see the [grid example](../examples/ladder.json), omit the op field), `place`, `placeMany`, `ports`, `setSymbol`, `annotate`. `place` and `placeMany` accept `at: {x, y}` or `beside: {of, side, gap}`, return pins with absolute positions, and suggest close symbol ids for a typo. Methods that take a part id also accept its reference in any case (`ports`, `setSymbol`, …).
 
 **wires**: `connect` (pin to pin, routed around parts; `hFirst` leaves the start horizontally first), `connectMany`, `net` (joins any number of pins with the shortest wire tree), `path` (exact points), `reroute`, `junction`, `unsolder`, `label`, `deletePart`. The `"R1.2"` / `"U1.VCC"` pin shorthand works across `connect`, `connectMany`, `unsolder` and `nets.of`.
 

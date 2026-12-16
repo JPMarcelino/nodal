@@ -17,7 +17,7 @@ const r1 = (v: number) => Math.round(v * 100) / 100;
  * user viewport & selection, all parts with pin coordinates + nets, layout
  * quality checks (overlaps, off-grid items, dangling wires), and ERC results.
  */
-export function inspectLayout(doc: CircuitDoc, page: string, includeErc = true) {
+export function inspectLayout(doc: CircuitDoc, page: string, includeErc = false) {
   const view = viewDoc(doc, page);
   const grid = view.settings.grid || 10;
   const nets = computeNets(doc);
@@ -51,7 +51,7 @@ export function inspectLayout(doc: CircuitDoc, page: string, includeErc = true) 
     };
   });
 
-  const { overlaps, wiresThroughParts } = layoutChecks(view, items);
+  const { overlaps, labelCollisions, wiresThroughParts } = layoutChecks(view, items);
 
   // Detect off-grid components / junctions
   const isOff = (v: number) => Math.abs(v - Math.round(v / grid) * grid) > 0.25;
@@ -65,7 +65,7 @@ export function inspectLayout(doc: CircuitDoc, page: string, includeErc = true) 
 
   // Detect dangling free wire ends
   const danglingWires: { id: string; end: 'a' | 'b'; x: number; y: number }[] = [];
-  for (const w of wires) {
+  if (includeErc) for (const w of wires) {
     const pts = wirePolyline(view, w);
     if (w.a.kind === 'free' && pts[0]) danglingWires.push({ id: w.id, end: 'a', x: r1(pts[0].x), y: r1(pts[0].y) });
     if (w.b.kind === 'free' && pts.length) {
@@ -103,7 +103,7 @@ export function inspectLayout(doc: CircuitDoc, page: string, includeErc = true) 
     counts: { parts: comps.length, wires: wires.length, junctions: junctions.length, shapes: items.filter((i) => i.type === 'shape').length, nets: nets.length },
     userView: { page: userPage, samePage: userPage === page, zoom: r1(zoom), viewport, selection: userSelection },
     parts,
-    layoutIssues: { overlaps, offGrid, danglingWires, wiresThroughParts },
+    layoutIssues: { overlaps, labelCollisions, offGrid, danglingWires, wiresThroughParts },
   };
 
   if (includeErc) {

@@ -59,20 +59,21 @@ export const TOOLS: ToolDef[] = [
     name: 'circuit_inspect',
     title: 'Inspect circuit',
     description:
-      'One-call overview of the page: parts {ref, symbol, value, at, rot, box, pins {"id[:name]": [x, y, net|null]}}, nets {name: ["R1.1", …]}, ERC issues, layout issues (overlaps, off-grid, loose ends, wires through parts) and the human\'s current markup. detail:"full" adds wires, junctions, shapes.',
-    inputSchema: { type: 'object', properties: { page, detail: S('string', 'brief (default) or full', { enum: ['brief', 'full'] }), ids: { ...ids, description: 'only these items' } } },
+      'One-call overview of the page: parts {ref, symbol, value, at, rot, box, pins {"id[:name]": [x, y, net|null]}}, nets {name: ["R1.1", …]}, optional ERC, layout issues (overlaps, off-grid, loose ends, wires through parts) and the human\'s current markup. detail:"full" adds wires, junctions, shapes.',
+    inputSchema: { type: 'object', properties: { page, electrical: S('boolean', 'include ERC if requested'), detail: S('string', 'brief (default) or full', { enum: ['brief', 'full'] }), ids: { ...ids, description: 'only these items' } } },
     annotations: { readOnlyHint: true },
   },
   {
     name: 'circuit_build',
     title: 'Build / edit circuit',
-    description: `Atomic batch editor: runs ops in order as ONE undoable step (any error rolls everything back). Returns each op's result (placed ids + pin coords, wire ids), the circuit health (ERC + layout) and delta {fixed, introduced} vs before.\n${OPS_DOC}`,
+    description: `Atomic batch editor: runs ops in order as ONE undoable step (any error rolls everything back). Returns each op's result (placed ids + pin coords, wire ids), layout (electrical checks opt-in) and delta {fixed, introduced} vs before.\n${OPS_DOC}`,
     inputSchema: {
       type: 'object',
       properties: {
         ops: S('array', 'operations, each {op, ...}', { items: { type: 'object', properties: { op: { type: 'string', enum: [...OPS] } }, required: ['op'] } }),
         page,
         say: S('string', 'short narration shown to the human in the viewer'),
+        electrical: S('boolean', 'include ERC and loose ends if requested'),
         dry_run: S('boolean', 'try the ops on a copy: results + health delta, nothing kept'),
       },
       required: ['ops'],
@@ -249,6 +250,7 @@ function issueSet({ active, layout: l }: ReturnType<typeof diagnostics>): Set<st
   const out = new Set<string>();
   for (const i of active) out.add(`${i.severity}: ${i.message}`);
   for (const [a, b] of l.overlaps) out.add(`overlap: ${a} / ${b}`);
+  for (const x of l.labelCollisions) out.add(`label collision: ${x}`);
   for (const x of l.offGrid) out.add(`off-grid: ${x}`);
   for (const x of l.looseEnds) out.add(`loose end: ${x}`);
   for (const x of l.wiresThroughParts) out.add(`wire through part: ${x}`);
@@ -310,7 +312,7 @@ const HANDLERS: Record<string, Handler> = {
     const doc = app.engine.doc;
     const pg = pageOf(app, a.page);
     const only = a.ids ? new Set(resolveIds(doc, a.ids)) : undefined;
-    const out = { ...inspect(doc, { page: pg, detail: a.detail === 'full' ? 'full' : 'brief', only }), human: humanSection(app) };
+    const out = { ...inspect(doc, { page: pg, electrical: a.electrical === true, detail: a.detail === 'full' ? 'full' : 'brief', only }), human: humanSection(app) };
     // the markup is in the answer; a message the human sent stays unread until human_feedback reads it
     app.human.markAnnotationsRead();
     return out;
@@ -322,10 +324,10 @@ const HANDLERS: Record<string, Handler> = {
     for (const n of names) counts.set(n, (counts.get(n) ?? 0) + 1);
     const label = [...counts].map(([n, c]) => (c > 1 ? `${n}×${c}` : n)).join(', ');
     const pg = pageOf(app, a.page);
-    const before = issueSet(diagnostics(app.engine.doc, pg));
+    const before = issueSet(diagnostics(app.engine.doc, pg, a.electrical === true));
     if (a.dry_run) {
       const { out, doc } = app.engine.dryRun((tx) => runOps(tx, a.ops), a.page);
-      const after = diagnostics(doc, pg);
+      const after = diagnostics(doc, pg, a.electrical === true);
       return { ok: true, dry_run: true, results: out, health: healthSummary(doc, pg, after), delta: issueDelta(before, issueSet(after)) };
     }
     app.human.setStatus(a.say ? String(a.say) : `Working: ${label}`, 'working');
@@ -337,9 +339,9 @@ const HANDLERS: Record<string, Handler> = {
       throw e;
     }
     const doc = app.engine.doc;
-    const after = diagnostics(doc, pg);
+    const after = diagnostics(doc, pg, a.electrical === true);
     const health = healthSummary(doc, pg, after);
-    app.human.setStatus(a.say ? String(a.say) : `Done: ${label} — ${health.erc.errors} errors, ${health.erc.warnings} warnings`, 'info');
+    app.human.setStatus(a.say ? String(a.say) : `Done: ${label}`, 'info');
     return { ok: true, results, health, delta: issueDelta(before, issueSet(after)), ...(app.lastSaveError ? { save_error: app.lastSaveError } : {}) };
   },
 

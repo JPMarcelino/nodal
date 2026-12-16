@@ -102,7 +102,7 @@ export function ercView(doc: CircuitDoc, issues: ErcIssue[]) {
 }
 
 /** Layout problems on one page (the drawing, not the electrics). */
-export function layoutIssues(doc: CircuitDoc, page: string) {
+export function layoutIssues(doc: CircuitDoc, page: string, includeEnds = true) {
   const view = viewDoc(doc, page);
   const grid = view.settings.grid || 10;
   const items = Object.values(view.items).filter((i) => !i.hidden);
@@ -119,7 +119,7 @@ export function layoutIssues(doc: CircuitDoc, page: string) {
 
   const looseEnds: string[] = [];
 
-  for (const w of wires) {
+  if (includeEnds) for (const w of wires) {
     const pts = wirePolyline(view, w);
     if (w.a.kind === 'free' && pts.length) looseEnds.push(`${w.id} end a at (${r1(pts[0].x)},${r1(pts[0].y)})`);
     if (w.b.kind === 'free' && pts.length) looseEnds.push(`${w.id} end b at (${r1(pts[pts.length - 1].x)},${r1(pts[pts.length - 1].y)})`);
@@ -128,12 +128,13 @@ export function layoutIssues(doc: CircuitDoc, page: string) {
     const w = view.items[id] as WireItem;
     return `${id} (${endpointText(view, w.a)} → ${endpointText(view, w.b)}) crosses ${crosses.join(', ')}`;
   });
-  return { overlaps, offGrid, looseEnds, wiresThroughParts: throughParts };
+  return { overlaps, labelCollisions: checks.labelCollisions, offGrid, looseEnds, wiresThroughParts: throughParts };
 }
 
-export const issueCount = (l: ReturnType<typeof layoutIssues>) => l.overlaps.length + l.offGrid.length + l.looseEnds.length + l.wiresThroughParts.length;
+export const issueCount = (l: ReturnType<typeof layoutIssues>) => l.labelCollisions.length + l.overlaps.length + l.offGrid.length + l.looseEnds.length + l.wiresThroughParts.length;
 
 export interface InspectOpts {
+  electrical?: boolean;
   page: string;
   /** brief: parts + nets + issues; full: also wires, junctions and shapes. */
   detail?: 'brief' | 'full';
@@ -152,9 +153,9 @@ export function inspect(doc: CircuitDoc, opts: InspectOpts) {
   const wires = all.filter((i): i is WireItem => i.type === 'wire');
   const shapes = all.filter((i): i is ShapeItem => i.type === 'shape');
   const juncs = all.filter((i): i is JunctionItem => i.type === 'junction');
-  const { active, ignored } = ercIssues(doc, nets);
+  const { active, ignored } = opts.electrical ? ercIssues(doc, nets) : { active: [], ignored: [] };
   const onPage = active.filter((i) => !i.items.length || i.items.some((id) => view.items[id]));
-  const layout = layoutIssues(doc, opts.page);
+  const layout = layoutIssues(doc, opts.page, !!opts.electrical);
   const pages = docPages(doc);
   const used = new Set(all.map(it => it.id));
   const pageNets = nets.filter(n => n.pins.some(p => used.has(p.comp)) || n.wires.some(w => used.has(w)) ||
@@ -163,6 +164,7 @@ export function inspect(doc: CircuitDoc, opts: InspectOpts) {
     name: doc.name,
     page: pages.length > 1 ? { id: opts.page, name: pages.find((p) => p.id === opts.page)?.name, of: pages.map((p) => p.name) } : undefined,
     grid: view.settings.grid,
+    visibility: { refs: !view.settings.hideRefs, values: !view.settings.hideValues },
     bounds: box(docBounds(view)),
     counts: { parts: comps.length, wires: wires.length, junctions: juncs.length, shapes: shapes.length, nets: pageNets.length },
     parts: comps.map((c) => partView(view, c, pinNets)),
@@ -176,20 +178,22 @@ export function inspect(doc: CircuitDoc, opts: InspectOpts) {
       : shapes.length
         ? { shapes: shapes.map((s) => shapeView(view, s)) }
         : {}),
-    erc: {
+    ...(opts.electrical && { erc: {
       errors: onPage.filter((i) => i.severity === 'error').length,
       warnings: onPage.filter((i) => i.severity === 'warning').length,
       ...(ignored.length ? { ignored: ignored.length } : {}),
       issues: ercView(doc, onPage),
-    },
+    } }),
     layout,
   };
 }
 
 /** One-line health summary returned after every edit. */
-export function diagnostics(doc: CircuitDoc, page: string) {
+export function diagnostics(doc: CircuitDoc, page: string, electrical = false) {
+  const layout = layoutIssues(doc, page, electrical);
+  if (!electrical) return { active: [], layout, netCount: undefined };
   const nets = computeNets(doc);
-  return { active: ercIssues(doc, nets).active, layout: layoutIssues(doc, page), netCount: nets.length };
+  return { active: ercIssues(doc, nets).active, layout, netCount: nets.length };
 }
 
 export function healthSummary(doc: CircuitDoc, page: string, { active, layout, netCount } = diagnostics(doc, page)) {
@@ -199,12 +203,11 @@ export function healthSummary(doc: CircuitDoc, page: string, { active, layout, n
     shapes: items.filter((i) => i.type === 'shape').length,
     parts: items.filter((i) => i.type === 'component').length,
     wires: items.filter((i) => i.type === 'wire').length,
-    nets: netCount,
-    erc: {
+    ...(netCount !== undefined && { nets: netCount, erc: {
       errors: active.filter((i) => i.severity === 'error').length,
       warnings: active.filter((i) => i.severity === 'warning').length,
       top: active.slice(0, 5).map((i) => `${i.severity}: ${i.message}`),
-    },
+    } }),
     layout: issueCount(layout) ? Object.fromEntries(Object.entries(layout).filter(([, v]) => v.length)) : 'clean',
   };
 }

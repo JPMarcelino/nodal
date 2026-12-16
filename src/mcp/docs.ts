@@ -1,20 +1,22 @@
 /** Text an agent reads: the MCP `instructions`, and the docs resources. Kept short on purpose (tokens). */
 
-export const INSTRUCTIONS = `Nodal MCP: a headless schematic engine (Nodal's real model: symbols, routing, nets, ERC, exports) plus a live browser viewer where a human reviews, sketches and pins notes.
+export const INSTRUCTIONS = `Nodal MCP: a circuit drawing tool (Nodal's real model: symbols, routing, nets, ERC, exports) plus a live browser viewer where a human reviews, sketches and pins notes.
 
 Coordinates: world px, x right, y DOWN, grid 10. A part's "at" is its centre. 2-pin passives are ~60-80 px long; leave 40-80 px between parts. rot 0/90/180/270 clockwise.
 Pins: "R1.2" or "U1.TRIG" = part ref + "." + pin id or name.
 
-For a flowchart use circuit_build op flow with nodes and edges. For a circuit:
+Prioritize the requested picture. Only check electrical correctness if asked. Use circuit_build op schematic for aligned branches, flow for flowcharts. For custom layouts:
 1. symbols_search to find symbol ids + pin names (resistor, capacitor, led, npn, nmos, opamp, ne555, gnd, vcc, net-label...; aliases like cap, op-amp, 555 work).
 2. circuit_build with ALL ops in one call: place parts (at / beside / pin_at), then connect / net pins (auto-routed around parts). Tie pins to rails with op rail (gnd / vcc / net-label symbols placed off each pin and wired) instead of long supply wires; net-labels with the same value join nets, also across pages. Later ops may use "$0" (id of op 0), "$0.2" (pin 2 of the part op 0 placed). dry_run:true tries ops without keeping them.
-3. Read the returned health + delta {fixed, introduced}. circuit_inspect for exact pin coords/nets; circuit_check for details; fix with more ops (move, rotate, update, delete, reroute...). circuit_file undo/redo if needed.
+3. Review layout and use circuit_inspect for pin positions. circuit_file supports undo/redo. Only use electrical:true or circuit_check on request.
 4. viewer_open (give the URL to the human) and circuit_view to see the drawing (PNG when a viewer tab is open; grid / annotate overlay coordinates, refs, pins, ERC).
 5. human_feedback {wait:true, prompt:"..."} to let the human mark up the circuit and press Send/Approve. Annotations come grounded (what a loop encircles, what a line/arrow joins or points at, which pin/net a note sits on). Adapt, then human_clear the resolved ones.
 If any result contains _human_feedback, the human added something: call human_feedback before continuing.`;
 
 export const OPS_DOC = `ops for circuit_build (each {op, ...}; all run as one undoable step, any error rolls back all):
-place {symbol, ref?, value?, at:[x,y] | beside:{of:"R1", side:right|left|above|below, gap?:40} | pin_at:{pin:"1", at:[x,y]}, rot?, flip?, props?, snap?=true}
+visibility {refs?:boolean, values?:boolean} document-wide. Both off in new drawings.
+schematic {nodes:{a:[0,0],b:[1,0],c:[1,1]}, branches:[["a","b","R1","1k"],["b","c","C1","10n"]], grounds:["c"], labels:{b:"OUT"}, step?:160, at?, showRefs?} aligned grid [col,row]. Branch [from,to] wire or [from,to,ref,value,symbol?] two-pin part (infer R,C,L,D,V,LED). Returns $0.parts.R1 and $0.nodes.b.
+place {symbol, ref?, value?, at:[x,y] | beside:{of:"R1", side:right|left|above|below, gap?:40} | pin_at:{pin:"1", at:[x,y]}, rot?, flip?:true|x|y, props?, snap?=true}
 connect {from, to, via?:[[x,y]...], angle?: ortho|45|any, route?=true, label?}  ends: "R1.2" | [x,y] (snaps to pin/wire/junction there) | {wire:id, at:[x,y]} | {junction:id}
 net {pins:["R1.2","C1.1","U1.IN"], label?}  joins pins with the shortest wire tree
 rail {pins:["V1.-","C1.2"], symbol?:gnd|vcc|vee|net-label, value?:"+5V", gap?:30}  a rail symbol off each pin, wired

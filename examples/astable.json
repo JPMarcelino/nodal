@@ -1,0 +1,51 @@
+{
+  "ops": [
+    {"op":"visibility","refs":true,"values":true},
+    { "op": "place", "symbol": "vcc", "ref": "VCC1", "value": "+9V", "pin_at": { "pin": "VCC", "at": [400, 100] } },
+
+    { "op": "place", "symbol": "resistor", "ref": "R1", "value": "470Ω", "rot": 90, "pin_at": { "pin": "1", "at": [180, 120] } },
+    { "op": "place", "symbol": "resistor", "ref": "R2", "value": "47kΩ", "rot": 90, "pin_at": { "pin": "1", "at": [320, 120] } },
+    { "op": "place", "symbol": "resistor", "ref": "R3", "value": "47kΩ", "rot": 90, "pin_at": { "pin": "1", "at": [480, 120] } },
+    { "op": "place", "symbol": "resistor", "ref": "R4", "value": "470Ω", "rot": 90, "pin_at": { "pin": "1", "at": [620, 120] } },
+
+    { "op": "place", "symbol": "led", "ref": "D1", "value": "Red", "rot": 90, "pin_at": { "pin": "A", "at": [180, 220] } },
+    { "op": "place", "symbol": "led", "ref": "D2", "value": "Red", "rot": 90, "pin_at": { "pin": "A", "at": [620, 220] } },
+
+    { "op": "place", "symbol": "capacitor-polarized", "ref": "C1", "value": "10µF", "pin_at": { "pin": "+", "at": [220, 320] } },
+    { "op": "place", "symbol": "capacitor-polarized", "ref": "C2", "value": "10µF", "flip": true, "pin_at": { "pin": "+", "at": [580, 320] } },
+
+    { "op": "place", "symbol": "npn", "ref": "Q1", "value": "2N3904", "flip": true, "pin_at": { "pin": "C", "at": [180, 410] } },
+    { "op": "place", "symbol": "npn", "ref": "Q2", "value": "2N3904", "pin_at": { "pin": "C", "at": [620, 410] } },
+
+    { "op": "place", "symbol": "gnd", "ref": "GND1", "value": "GND", "pin_at": { "pin": "GND", "at": [400, 510] } },
+
+    { "op": "wire", "points": [[180, 120], [180, 100], [620, 100], [620, 120]] },
+    { "op": "wire", "points": [[320, 100], [320, 120]] },
+    { "op": "wire", "points": [[480, 100], [480, 120]] },
+    { "op": "junction", "at": [320, 100] },
+    { "op": "junction", "at": [400, 100] },
+    { "op": "junction", "at": [480, 100] },
+
+    { "op": "wire", "points": [[180, 200], [180, 220]] },
+    { "op": "wire", "points": [[620, 200], [620, 220]] },
+
+    { "op": "wire", "points": [[180, 280], [180, 410]] },
+    { "op": "wire", "points": [[180, 320], [220, 320]] },
+    { "op": "junction", "at": [180, 320] },
+
+    { "op": "wire", "points": [[620, 280], [620, 410]] },
+    { "op": "wire", "points": [[620, 320], [580, 320]] },
+    { "op": "junction", "at": [620, 320] },
+
+    { "op": "wire", "points": [[320, 200], [320, 320]] },
+    { "op": "wire", "points": [[260, 320], [340, 320], [460, 440], [580, 440]] },
+    { "op": "junction", "at": [320, 320] },
+
+    { "op": "wire", "points": [[480, 200], [480, 320]] },
+    { "op": "wire", "points": [[540, 320], [460, 320], [340, 440], [220, 440]] },
+    { "op": "junction", "at": [480, 320] },
+
+    { "op": "wire", "points": [[180, 470], [180, 510], [620, 510], [620, 470]] },
+    { "op": "junction", "at": [400, 510] }
+  ]
+}

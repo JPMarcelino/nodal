@@ -133,6 +133,7 @@ describe('selectionDoc', () => {
 
   it('draws black (ink) part labels in the ink colour, like the part itself', () => {
     const { doc, c1 } = twoResistors();
+    doc.settings.hideRefs = doc.settings.hideValues = false;
     c1.labelColor = '#000000';
     c1.valueStyle = { color: '#000000' };
     const dark = exportSvg(doc, { theme: 'dark', background: true, padding: 10 }).svg;
@@ -355,6 +356,7 @@ describe('exportDxf', () => {
       const doc = createDoc();
       const c = makeComponent(doc, 'resistor', 100, 100);
       c.rot = rot;
+      doc.settings.hideRefs = false;
       c.showRef = true;
       doc.items[c.id] = c;
       return dxfTexts(exportDxf(doc)).filter((t) => t.layer === 'LABELS' && t.text === c.ref);

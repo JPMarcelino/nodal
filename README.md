@@ -135,7 +135,7 @@ Write `$…$` for inline maths or `$$…$$` for display maths in free text, zone
 - **Eyedropper:** in browsers that support it (Chrome, Edge, the Windows app) every colour picker has a pipette button that picks a colour from anywhere on the screen. Esc cancels.
 - **Copy style** / **Paste style** (Ctrl+Shift+Alt+C / V) carries a look from one item to others.
 - **Resize parts:** drag a corner handle of a selected part (in quarter steps; Shift for any size), or set *Size* in the inspector. The drawing, pins and text scale together and keep their aspect ratio, while line widths stay the same so the part still matches the rest of the schematic. Wires stay connected.
-- New parts start with their value hidden (net names on labels and rails still show). Turn it on per part, or use *Values* in the top bar.
+- New drawings hide part names and values. Use *View → Show part names* (Alt+N) and *Show part values* (Alt+U) to reveal them. Net labels and supply names remain visible.
 
 ### Organising
 - **Groups** (**Ctrl+G** / **Ctrl+Shift+G**), including nested groups. Double-click a grouped item to enter the group.
@@ -170,7 +170,7 @@ Two agent workflows, with **different MCP server names**, so you can install bot
 | --- | --- | --- |
 | What runs | `nodal-mcp.mjs`: one ~510 KB file (Node ≥ 18, no npm packages), no app or browser needed | `nodal-agent.mjs`: a local bridge that drives a Nodal window you have open |
 | Best for | Claude Code, Codex, Cursor, Claude Desktop and other MCP clients that just need a circuit built and checked | Watching and steering an agent inside the full editor, with KiCad symbols and every drawing tool |
-| Tools | 11 lean tools; `circuit_build` places and wires a whole schematic in one atomic call | 109 methods + `bridge_status` = **110 MCP tools** |
+| Tools | 11 lean tools; `circuit_build` places and wires a whole schematic in one atomic call | 110 methods + `bridge_status` = **111 MCP tools** |
 | Seeing it | `circuit_view` with `grid` / `annotate` vision overlays, plus a live browser **review window** | The real canvas, `doc.inspect`, and `doc.screenshot` with `viewport` / `grid` / `annotate` |
 | Install | `claude mcp add nodal …` | `claude mcp add nodal-editor …` |
 
@@ -178,7 +178,7 @@ Two agent workflows, with **different MCP server names**, so you can install bot
   ```bash
   mkdir -p ~/.nodal && curl -fsSLo ~/.nodal/nodal-mcp.mjs https://jpmarcelino.github.io/nodal/nodal-mcp.mjs && claude mcp add nodal -- node ~/.nodal/nodal-mcp.mjs
   ```
-- **Live editor bridge (`nodal-editor`) — the best choice when you want the agent working inside the full open Nodal editor.** *File → AI agent link* connects it to the app. Through it, Claude Code and other MCP clients — or any program, over HTTP or the command line — can do everything Nodal does: place and wire parts, draw shapes and notes, make symbols, manage pages, run the rule check, read nets, export and take screenshots. There are 109 methods plus the `bridge_status` tool = 110 MCP tools, including KiCad symbols, full live visual canvas editing, `doc.inspect` layout diagnostics, `doc.screenshot` with `viewport` / `grid` / `annotate`, `wires.net`, `"R1.2"` pin shorthand, `beside` placement, and `batch` with `includeHealth` ([details](agent-bridge/README.md)).
+- **Live editor bridge (`nodal-editor`) — the best choice when you want the agent working inside the full open Nodal editor.** *File → AI agent link* connects it to the app. Through it, Claude Code and other MCP clients — or any program, over HTTP or the command line — can do everything Nodal does: place and wire parts, draw shapes and notes, make symbols, manage pages, run the rule check, read nets, export and take screenshots. There are 110 methods plus the `bridge_status` tool = 111 MCP tools, including KiCad symbols, full live visual canvas editing, `doc.inspect` layout diagnostics, `doc.screenshot` with `viewport` / `grid` / `annotate`, `wires.net`, `"R1.2"` pin shorthand, `beside` placement, and `batch` with `includeHealth` ([details](agent-bridge/README.md)).
   ```bash
   claude mcp add nodal-editor -- node /path/to/nodal/agent-bridge/nodal-agent.mjs mcp
   ```

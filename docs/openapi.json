@@ -2,8 +2,8 @@
   "openapi": "3.0.3",
   "info": {
     "title": "Nodal Agent Bridge API",
-    "version": "1.4.5",
-    "description": "Local HTTP API of the Nodal agent bridge (`nodal-agent.mjs`). It lets AI agents, scripts and other programs drive a running Nodal window (web or desktop): place and wire parts, draw, manage pages and symbols, run the electrical rules check, read nets, export and take screenshots. Each change shows up live on the canvas with the agent's own cursor and stays off the user's undo history.\n\nThe bridge listens on 127.0.0.1 only. Start it with `node nodal-agent.mjs` (download: https://jpmarcelino.github.io/nodal/nodal-agent.mjs), then open Nodal and choose File -> AI agent link. All circuit operations are JSON-RPC style calls to `POST /rpc` with `{method, params}`; pick a method from the examples list. The same methods are available as MCP tools (`claude mcp add nodal -- node nodal-agent.mjs mcp`).\n\nNodal agent API. You drive a live Nodal window: every edit appears on the user's canvas as you make it, with your own cursor and an activity log. Your work is independent of the user's selection, tool, page and viewport: always pass explicit ids, coordinates and (optionally) a page; nothing here reads what the user clicked. Edits you make are not on the user's undo stack (use history.undo for yours).\n\nWorkflow: session.start {name, goal} first, then build, then session.done {summary}. While you are working the user may be prevented from editing what you made (the guard; the user decides). Use session.say to narrate, doc.screenshot to look at the result, check.run to verify wiring.\n\nCoordinates: world pixels, x right, y DOWN. The grid is doc.settings.grid (default 10); keep parts and wire points on it. A typical 2-pin part (resistor) is 60–80 px long. Rotation is 0/90/180/270 clockwise.\n\nItems (doc.items, keyed by id): component (a placed symbol: symbol, x, y = its centre, rot, flipX, ref like R1, value like 10k, props), wire (a, b endpoints + pts bends), junction (solder dot x, y), shape (kind rect|zone|ellipse|polygon|line|arrow|text|image|ink|callout|frame, box x y w h, styling). Wire endpoints: {kind:'port', comp, port} | {kind:'junction', id} | {kind:'free', x, y}.\n\nWiring: prefer wires.connect with port targets ({ref:'R1', port:'2'} or {comp:id, port:'name or id'}); it routes orthogonally around parts and makes junctions where you land on a wire. components.ports tells you each pin's id, name and absolute position. Nets also join by name: place 'net-label' / 'gnd' / 'vcc' symbols with the same value on several pins.\n\nPages: a document has one or more pages; methods taking 'page' default to your working page (session.setPage), never the user's page.\n\nSymbols: symbols.list / symbols.get give the library (ids like 'resistor', 'capacitor', 'dc-source', 'gnd', 'vcc', 'net-label', 'opamp'). symbols.create adds a custom symbol drawn in the symbol DSL: one command per line — W w (stroke width), SC colour, FC colour, DA 1|0 (dashed), L x1 y1 x2 y2 … (polyline), G … (closed polygon, GF filled, GB background-filled), R x y w h [rx] (RF, RB), C cx cy r (CF, CB), E cx cy rx ry, A cx cy r a1 a2 (arc, degrees clockwise from +x), P <svg path> (PF, PB), T x y size s|m|e text. Ports: 'name:x,y name2:x,y' in symbol-local px (origin top-left).\n\nBatching: batch {calls:[{method, params}]} runs many edits as ONE step (one undo, one repaint); later calls can use ids from earlier ones via \"$0.id\" / \"$2.ids.0\" strings (result of call #n, dotted path).\n\nErrors come back as {error:{code, message}}. Read-only methods never change anything.",
+    "version": "1.5.0",
+    "description": "Local HTTP API of the Nodal agent bridge (`nodal-agent.mjs`). It lets AI agents, scripts and other programs drive a running Nodal window (web or desktop): place and wire parts, draw, manage pages and symbols, run the electrical rules check, read nets, export and take screenshots. Each change shows up live on the canvas with the agent's own cursor and stays off the user's undo history.\n\nThe bridge listens on 127.0.0.1 only. Start it with `node nodal-agent.mjs` (download: https://jpmarcelino.github.io/nodal/nodal-agent.mjs), then open Nodal and choose File -> AI agent link. All circuit operations are JSON-RPC style calls to `POST /rpc` with `{method, params}`; pick a method from the examples list. The same methods are available as MCP tools (`claude mcp add nodal -- node nodal-agent.mjs mcp`).\n\nNodal agent API. You drive a live Nodal window: every edit appears on the user's canvas as you make it, with your own cursor and an activity log. Your work is independent of the user's selection, tool, page and viewport: always pass explicit ids, coordinates and (optionally) a page; nothing here reads what the user clicked. Edits you make are not on the user's undo stack (use history.undo for yours).\n\nWorkflow: session.start {name, goal} first, then build, then session.done {summary}. While you are working the user may be prevented from editing what you made (the guard; the user decides). Use session.say to narrate, doc.screenshot to look at the result, components.schematic for a grid of two-pin branches. Only verify wiring with check.run when requested.\n\nCoordinates: world pixels, x right, y DOWN. The grid is doc.settings.grid (default 10); keep parts and wire points on it. A typical 2-pin part (resistor) is 60–80 px long. Rotation is 0/90/180/270 clockwise.\n\nItems (doc.items, keyed by id): component (a placed symbol: symbol, x, y = its centre, rot, flipX, ref like R1, value like 10k, props), wire (a, b endpoints + pts bends), junction (solder dot x, y), shape (kind rect|zone|ellipse|polygon|line|arrow|text|image|ink|callout|frame, box x y w h, styling). Wire endpoints: {kind:'port', comp, port} | {kind:'junction', id} | {kind:'free', x, y}.\n\nWiring: prefer wires.connect with port targets ({ref:'R1', port:'2'} or {comp:id, port:'name or id'}); it routes orthogonally around parts and makes junctions where you land on a wire. components.ports tells you each pin's id, name and absolute position. Nets also join by name: place 'net-label' / 'gnd' / 'vcc' symbols with the same value on several pins.\n\nPages: a document has one or more pages; methods taking 'page' default to your working page (session.setPage), never the user's page.\n\nSymbols: symbols.list / symbols.get give the library (ids like 'resistor', 'capacitor', 'dc-source', 'gnd', 'vcc', 'net-label', 'opamp'). symbols.create adds a custom symbol drawn in the symbol DSL: one command per line — W w (stroke width), SC colour, FC colour, DA 1|0 (dashed), L x1 y1 x2 y2 … (polyline), G … (closed polygon, GF filled, GB background-filled), R x y w h [rx] (RF, RB), C cx cy r (CF, CB), E cx cy rx ry, A cx cy r a1 a2 (arc, degrees clockwise from +x), P <svg path> (PF, PB), T x y size s|m|e text. Ports: 'name:x,y name2:x,y' in symbol-local px (origin top-left).\n\nBatching: batch {calls:[{method, params}]} runs many edits as ONE step (one undo, one repaint); later calls can use ids from earlier ones via \"$0.id\" / \"$2.ids.0\" strings (result of call #n, dotted path).\n\nErrors come back as {error:{code, message}}. Read-only methods never change anything.\n\nShortcuts: a pin can be written \"R1.2\" or \"U1.VCC\" wherever a wire target is taken (wires.connect, wires.connectMany, wires.net, wires.unsolder pin, nets.of pin). wires.net joins a whole net in one call. components.place beside {of, side} puts a part next to another without computing coordinates. Refs match any case and unknown names come back with did-you-mean suggestions. batch includeHealth returns the rule check of the result in the same call.",
     "license": {
       "name": "MIT",
       "url": "https://github.com/JPMarcelino/nodal/blob/main/LICENSE"
@@ -143,7 +143,7 @@
         ],
         "summary": "Call a method on the linked Nodal window",
         "operationId": "rpc",
-        "description": "Runs one of the 107 methods. Calls run one at a time, in order. Use `batch` to apply several calls in one go (later calls can refer to earlier results as `$0.id`). Waits up to NODAL_AGENT_WAIT_MS (15 s) for a Nodal window to link.",
+        "description": "Runs one of the 110 methods. Calls run one at a time, in order. Use `batch` to apply several calls in one go (later calls can refer to earlier results as `$0.id`). Waits up to NODAL_AGENT_WAIT_MS (15 s) for a Nodal window to link.",
         "requestBody": {
           "required": true,
           "content": {
@@ -218,6 +218,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/Call_doc_summary"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Call_doc_inspect"
                   },
                   {
                     "$ref": "#/components/schemas/Call_doc_new"
@@ -370,6 +373,9 @@
                     "$ref": "#/components/schemas/Call_wires_connectMany"
                   },
                   {
+                    "$ref": "#/components/schemas/Call_wires_net"
+                  },
+                  {
                     "$ref": "#/components/schemas/Call_wires_path"
                   },
                   {
@@ -386,6 +392,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/Call_wires_deletePart"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Call_components_schematic"
                   },
                   {
                     "$ref": "#/components/schemas/Call_shapes_add"
@@ -653,6 +662,13 @@
                     "params": {}
                   }
                 },
+                "doc_inspect": {
+                  "summary": "doc.inspect: Full single-call spatial & electrical inspection: bounds, user's current viewpor",
+                  "value": {
+                    "method": "doc.inspect",
+                    "params": {}
+                  }
+                },
                 "doc_new": {
                   "summary": "doc.new: Replaces the open circuit with a new empty one (the old one is kept as a version",
                   "value": {
@@ -720,7 +736,7 @@
                   }
                 },
                 "doc_screenshot": {
-                  "summary": "doc.screenshot: Renders a page (or items / an area) to a PNG so you can see the drawing. Returns",
+                  "summary": "doc.screenshot: Renders a page (or items / an area / the user's current viewport) to a PNG so yo",
                   "value": {
                     "method": "doc.screenshot",
                     "params": {}
@@ -1043,7 +1059,7 @@
                   }
                 },
                 "components_place": {
-                  "summary": "components.place: Places a part from the library, centred on x, y. Returns its id, ref and pins wi",
+                  "summary": "components.place: Places a part from the library, centred on x, y (or at {x,y}, or beside another ",
                   "value": {
                     "method": "components.place",
                     "params": {
@@ -1054,7 +1070,7 @@
                   }
                 },
                 "components_placeMany": {
-                  "summary": "components.placeMany: Places several parts in one step (same fields as components.place each).",
+                  "summary": "components.placeMany: Places several parts in one step (same fields as components.place each, includin",
                   "value": {
                     "method": "components.placeMany",
                     "params": {
@@ -1104,6 +1120,15 @@
                     "method": "wires.connectMany",
                     "params": {
                       "wires": "string"
+                    }
+                  }
+                },
+                "wires_net": {
+                  "summary": "wires.net: Joins every pin / point of one net with the fewest, shortest wires (a minimum sp",
+                  "value": {
+                    "method": "wires.net",
+                    "params": {
+                      "pins": "string"
                     }
                   }
                 },
@@ -1161,8 +1186,18 @@
                     }
                   }
                 },
+                "components_schematic": {
+                  "summary": "components.schematic: Draw a schematic on a coarse grid. Each branch is [from,to] for a wire or [from,",
+                  "value": {
+                    "method": "components.schematic",
+                    "params": {
+                      "nodes": "string",
+                      "branches": "string"
+                    }
+                  }
+                },
                 "shapes_add": {
-                  "summary": "shapes.add: Adds a shape. Boxes use x, y, w, h; line / arrow use from / to (points or {id} t",
+                  "summary": "shapes.add: Adds a shape. Boxes use x, y, w, h; line / arrow use from / to (points or {id, f",
                   "value": {
                     "method": "shapes.add",
                     "params": {
@@ -1263,7 +1298,7 @@
                   }
                 },
                 "symbols_fromItems": {
-                  "summary": "symbols.fromItems: Turns items into a new symbol; with replace, they are swapped for one instance o",
+                  "summary": "symbols.fromItems: Turns items (on one page) into a new symbol; with replace, they are swapped for ",
                   "value": {
                     "method": "symbols.fromItems",
                     "params": {
@@ -2244,6 +2279,36 @@
           }
         }
       },
+      "Call_doc_inspect": {
+        "type": "object",
+        "title": "doc.inspect",
+        "description": "Full single-call spatial & electrical inspection: bounds, user's current viewport & selection, every part with exact pin coordinates & net names, layout issues (overlapping parts, off-grid items, dangling wire ends, wires running through part bodies: wiresThroughParts), and optional ERC issues. Focus on the drawing unless electrical checks are requested.",
+        "required": [
+          "method"
+        ],
+        "properties": {
+          "method": {
+            "type": "string",
+            "enum": [
+              "doc.inspect"
+            ]
+          },
+          "params": {
+            "type": "object",
+            "properties": {
+              "page": {
+                "type": "string",
+                "description": "page id or name"
+              },
+              "includeErc": {
+                "type": "boolean",
+                "description": "include ERC issues (default false)"
+              }
+            },
+            "additionalProperties": true
+          }
+        }
+      },
       "Call_doc_new": {
         "type": "object",
         "title": "doc.new",
@@ -2506,7 +2571,7 @@
       "Call_doc_screenshot": {
         "type": "object",
         "title": "doc.screenshot",
-        "description": "Renders a page (or items / an area) to a PNG so you can see the drawing. Returns base64 PNG plus its world bounds.",
+        "description": "Renders a page (or items / an area / the user's current viewport) to a PNG so you can see the drawing. A crop (ids / rect / viewport) leaves out the title block; ids must be on one page. Optionally overlays world-coordinate grid rulers (grid:true) and component/pin/ERC badges (annotate:true; rule-check marks come from the whole circuit). Returns base64 PNG plus its world bounds, scale and page.",
         "required": [
           "method"
         ],
@@ -2532,6 +2597,18 @@
               "rect": {
                 "type": "object",
                 "description": "{x,y,w,h}"
+              },
+              "viewport": {
+                "type": "boolean",
+                "description": "capture exactly what the user currently sees on screen"
+              },
+              "grid": {
+                "type": "boolean",
+                "description": "overlay world coordinate grid and axis rulers"
+              },
+              "annotate": {
+                "type": "boolean",
+                "description": "overlay component ref/(x,y), pin labels and ERC markers"
               },
               "theme": {
                 "type": "string",
@@ -3047,7 +3124,8 @@
                 "enum": [
                   90,
                   -90,
-                  180
+                  180,
+                  270
                 ]
               },
               "pivot": {
@@ -3739,7 +3817,7 @@
       "Call_components_place": {
         "type": "object",
         "title": "components.place",
-        "description": "Places a part from the library, centred on x, y. Returns its id, ref and pins with absolute positions (wire to those). (Changes the circuit; undoable with history.undo.)",
+        "description": "Places a part from the library, centred on x, y (or at {x,y}, or beside another item). Returns its id, ref and pins with absolute positions (wire to those). Unknown symbols get did-you-mean suggestions. (Changes the circuit; undoable with history.undo.)",
         "required": [
           "method"
         ],
@@ -3759,7 +3837,7 @@
               },
               "x": {
                 "type": "number",
-                "description": "centre"
+                "description": "centre (or use at / beside)"
               },
               "y": {
                 "type": "number",
@@ -3798,6 +3876,14 @@
               "style": {
                 "type": "object",
                 "description": "color, fill, lineWidth, dash, scale, labelColor…"
+              },
+              "at": {
+                "type": "object",
+                "description": "{x,y} centre"
+              },
+              "beside": {
+                "type": "object",
+                "description": "{of: ref or id, side?: right|left|above|below, gap?: number} — next to that item, clear of it, centred on it, on the grid"
               }
             },
             "additionalProperties": true,
@@ -3812,7 +3898,7 @@
       "Call_components_placeMany": {
         "type": "object",
         "title": "components.placeMany",
-        "description": "Places several parts in one step (same fields as components.place each). (Changes the circuit; undoable with history.undo.)",
+        "description": "Places several parts in one step (same fields as components.place each, including at and beside — beside may name a part placed earlier in the same list). (Changes the circuit; undoable with history.undo.)",
         "required": [
           "method"
         ],
@@ -3928,7 +4014,7 @@
       "Call_wires_connect": {
         "type": "object",
         "title": "wires.connect",
-        "description": "Draws a wire between two targets, routed orthogonally around parts. A target is a pin {ref|comp, port}, a junction {junction}, a point on a wire {wire, x, y} (makes a junction there) or a loose point {x, y}. Returns the wire id. (Changes the circuit; undoable with history.undo.)",
+        "description": "Draws a wire between two targets, routed orthogonally around parts. A target is a pin — \"R1.2\" / \"U1.VCC\" shorthand or {ref|comp, port} — a junction {junction}, a point on a wire {wire, x, y} (makes a junction there) or a loose point {x, y}. Returns the wire id (merged:true when tidying folded it into a wire already there). (Changes the circuit; undoable with history.undo.)",
         "required": [
           "method"
         ],
@@ -3943,12 +4029,10 @@
             "type": "object",
             "properties": {
               "from": {
-                "type": "object",
-                "description": "target"
+                "description": "string|object — target (\"R1.2\" or {ref, port}, …)"
               },
               "to": {
-                "type": "object",
-                "description": "target"
+                "description": "string|object — target"
               },
               "via": {
                 "type": "array",
@@ -3979,6 +4063,10 @@
               },
               "page": {
                 "type": "string"
+              },
+              "hFirst": {
+                "type": "boolean",
+                "description": "leave the start horizontally first (default true)"
               }
             },
             "additionalProperties": true,
@@ -4011,7 +4099,7 @@
                 "items": {
                   "type": "object"
                 },
-                "description": "each {from, to, via?, angle?, style?, label?}"
+                "description": "each {from, to, via?, angle?, hFirst?, style?, label?}; from / to may be \"R1.2\" shorthand"
               },
               "page": {
                 "type": "string"
@@ -4020,6 +4108,45 @@
             "additionalProperties": true,
             "required": [
               "wires"
+            ]
+          }
+        }
+      },
+      "Call_wires_net": {
+        "type": "object",
+        "title": "wires.net",
+        "description": "Joins every pin / point of one net with the fewest, shortest wires (a minimum spanning tree by Manhattan length), each routed like wires.connect. Returns the wire ids and which targets each one joins. (Changes the circuit; undoable with history.undo.)",
+        "required": [
+          "method"
+        ],
+        "properties": {
+          "method": {
+            "type": "string",
+            "enum": [
+              "wires.net"
+            ]
+          },
+          "params": {
+            "type": "object",
+            "properties": {
+              "pins": {
+                "description": "(string|object)[] — at least 2 targets: \"R1.2\" shorthand, {ref, port}, {junction}, {x, y}"
+              },
+              "label": {
+                "type": "string",
+                "description": "net name (on the first wire)"
+              },
+              "style": {
+                "type": "object",
+                "description": "{color, width, radius, dash}"
+              },
+              "page": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": true,
+            "required": [
+              "pins"
             ]
           }
         }
@@ -4162,6 +4289,10 @@
               },
               "port": {
                 "type": "string"
+              },
+              "pin": {
+                "type": "string",
+                "description": "\"R1.2\" shorthand for comp + port"
               }
             },
             "additionalProperties": true
@@ -4258,10 +4389,70 @@
           }
         }
       },
+      "Call_components_schematic": {
+        "type": "object",
+        "title": "components.schematic",
+        "description": "Draw a schematic on a coarse grid. Each branch is [from,to] for a wire or [from,to,ref,value,symbol?] for a centered two-pin part. R,C,L,V,D,LED refs infer symbols. Use aligned nodes, add corners for bends. Returns parts by ref and node positions. (Changes the circuit; undoable with history.undo.)",
+        "required": [
+          "method"
+        ],
+        "properties": {
+          "method": {
+            "type": "string",
+            "enum": [
+              "components.schematic"
+            ]
+          },
+          "params": {
+            "type": "object",
+            "properties": {
+              "nodes": {
+                "type": "object",
+                "description": "name to [column,row]"
+              },
+              "branches": {
+                "description": "array"
+              },
+              "grounds": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "labels": {
+                "type": "object",
+                "description": "node to caption"
+              },
+              "step": {
+                "type": "number",
+                "description": "spacing in px (160)"
+              },
+              "at": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "description": "origin"
+              },
+              "showRefs": {
+                "type": "boolean"
+              },
+              "page": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": true,
+            "required": [
+              "nodes",
+              "branches"
+            ]
+          }
+        }
+      },
       "Call_shapes_add": {
         "type": "object",
         "title": "shapes.add",
-        "description": "Adds a shape. Boxes use x, y, w, h; line / arrow use from / to (points or {id} to glue to an item) and optional bends; polygon / path use points; text uses text and fontSize; callout uses text and anchor {x,y} or {id}; image uses src (data URL); ink uses points with optional pressure p. (Changes the circuit; undoable with history.undo.)",
+        "description": "Adds a shape. Boxes use x, y, w, h; line / arrow use from / to (points or {id, fx?, fy?} to glue to an item) and optional bends; polygon / path use points; text uses text with fontSize / bold / italic / font (measured in that style); callout uses text and anchor {x,y} or {id}; image uses src (data:image/…;base64 URL); ink uses points with optional pressure p. (Changes the circuit; undoable with history.undo.)",
         "required": [
           "method"
         ],
@@ -4327,6 +4518,35 @@
               },
               "page": {
                 "type": "string"
+              },
+              "bends": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                },
+                "description": "line / arrow bend points {x,y}"
+              },
+              "anchor": {
+                "type": "object",
+                "description": "callout target {x,y} or {id}"
+              },
+              "src": {
+                "type": "string",
+                "description": "image data URL (data:image/png|jpeg|gif|webp|svg+xml;base64,…)"
+              },
+              "fontSize": {
+                "type": "number",
+                "description": "text size"
+              },
+              "bold": {
+                "type": "boolean"
+              },
+              "italic": {
+                "type": "boolean"
+              },
+              "font": {
+                "type": "string",
+                "description": "font family"
               }
             },
             "additionalProperties": true,
@@ -4745,7 +4965,7 @@
       "Call_symbols_fromItems": {
         "type": "object",
         "title": "symbols.fromItems",
-        "description": "Turns items into a new symbol; with replace, they are swapped for one instance of it. (Changes the circuit; undoable with history.undo.)",
+        "description": "Turns items (on one page) into a new symbol; with replace, they are swapped for one instance of it. (Changes the circuit; undoable with history.undo.)",
         "required": [
           "method"
         ],
@@ -4774,6 +4994,14 @@
               },
               "prefix": {
                 "type": "string"
+              },
+              "ports": {
+                "type": "string",
+                "description": "pin DSL (as symbols.create) for the new symbol"
+              },
+              "saveToLibrary": {
+                "type": "boolean",
+                "description": "also keep it in the user's library (default true)"
               }
             },
             "additionalProperties": true,
@@ -4917,6 +5145,10 @@
               },
               "port": {
                 "type": "string"
+              },
+              "pin": {
+                "type": "string",
+                "description": "\"R1.2\" shorthand for comp + port"
               }
             },
             "additionalProperties": true
@@ -5174,7 +5406,7 @@
       "Call_batch": {
         "type": "object",
         "title": "batch",
-        "description": "Runs several calls as ONE step (one undo step, one repaint). Strings like \"$0.id\" refer to earlier results (call index, dotted path). Stops at the first error and undoes the whole batch. (Changes the circuit; undoable with history.undo.)",
+        "description": "Runs several calls as ONE step (one undo step, one repaint). Strings like \"$0.id\" refer to earlier results (call index, dotted path). Stops at the first error and undoes the whole batch. doc.new, doc.load, history.undo / redo and session.waitForUser can't run inside one. (Changes the circuit; undoable with history.undo.)",
         "required": [
           "method"
         ],
@@ -5197,6 +5429,10 @@
               },
               "label": {
                 "type": "string"
+              },
+              "includeHealth": {
+                "type": "boolean",
+                "description": "also return health {errors, warnings, issues} (rule check of the result)"
               }
             },
             "additionalProperties": true,

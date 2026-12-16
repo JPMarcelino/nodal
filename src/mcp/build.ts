@@ -36,6 +36,7 @@ import type { CircuitDoc, ComponentItem, Item, Point, Rect, ShapeItem, ShapeKind
 import { commitWire, type WireTarget } from '../model/wireCommit';
 import { hitWire, portPosition, wirePolyline } from '../model/wires';
 import { editDistance, fail, findPort, isPoint, num, parsePinRef, point, r1, resolveId, resolveIds, suggestRefs, type P, type Tx, xy, NodalError } from './engine';
+import { drawSchematic } from '../model/schematic';
 import { flow } from './flow';
 import { partView } from './inspect';
 
@@ -61,6 +62,8 @@ export const OPS = [
   'update',
   'delete',
   'swap',
+  'visibility',
+  'schematic',
   'flow',
   'shape',
   'note',
@@ -168,7 +171,8 @@ const place: Op = (tx, p) => {
   const symbol = needSymbol(tx.doc, p.symbol);
   const page = tx.resolvePage(p.page);
   const def = getSymbol(tx.doc, symbol);
-  const rot = rotOf(p.rot);
+  // The model stores only a horizontal mirror. A vertical mirror also turns 180°.
+  const rot = rotOf(rotOf(p.rot) + (p.flip === 'y' ? 180 : 0));
   const size = rot % 180 ? { w: def.h, h: def.w } : { w: def.w, h: def.h };
   let at = placeAt(tx, page, p, size, symbol, rot);
   const grid = tx.doc.settings.grid || 10;
@@ -830,6 +834,24 @@ export const OP_HANDLERS: Record<(typeof OPS)[number], Op> = {
   update,
   delete: del,
   swap,
+  visibility(tx, p) {
+    tx.editAll(d => {
+      for (const [field, key] of [['refs', 'hideRefs'], ['values', 'hideValues']] as const) {
+        if (p[field] === undefined) continue;
+        if (typeof p[field] !== 'boolean') fail('bad_params', field + ' must be boolean');
+        d.settings[key] = !p[field];
+      }
+    });
+    return { refs: !tx.doc.settings.hideRefs, values: !tx.doc.settings.hideValues };
+  },
+  schematic(tx, p) {
+    let result;
+    tx.edit(tx.resolvePage(p.page), d => {
+      try { result = drawSchematic(d, p); }
+      catch (e) { fail('bad_params', (e as Error).message); }
+    });
+    return result;
+  },
   flow,
   shape,
   note,

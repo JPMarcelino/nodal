@@ -61,7 +61,8 @@ describe('circuit_build', () => {
     const { app, build } = await rcApp();
     expect(build.results).toHaveLength(RC.length);
     expect(build.results[1].pins['1']).toEqual([expect.any(Number), expect.any(Number), null]);
-    expect(build.health.erc.errors).toBe(0);
+    expect(build.health.erc).toBeUndefined();
+    expect(data(await callTool(app, 'circuit_inspect', { electrical: true })).erc.errors).toBe(0);
     expect(build.health.layout).toBe('clean');
     const ins = data(await callTool(app, 'circuit_inspect', {}));
     expect(ins.counts.parts).toBe(5);
@@ -147,7 +148,12 @@ describe('analysis and exports', () => {
     const { app } = await rcApp();
     const svg = (await callTool(app, 'circuit_export', { format: 'svg' })).content[0].text!;
     expect(svg).toMatch(/^<\?xml[\s\S]*<svg[\s\S]*<\/svg>$/);
-    expect(svg).toContain('R1');
+    expect(svg).not.toContain('>R1<');
+    expect(svg).not.toContain('>1k<');
+    await callTool(app, 'circuit_build', { ops: [{ op: 'visibility', refs: true, values: true }] });
+    const labelled = (await callTool(app, 'circuit_export', { format: 'svg' })).content[0].text!;
+    expect(labelled).toContain('>R1<');
+    expect(labelled).toContain('>1k<');
     const spice = (await callTool(app, 'circuit_export', { format: 'spice' })).content[0].text!;
     expect(spice).toMatch(/R1 \S+ OUT 1k/);
     expect((await callTool(app, 'circuit_export', { format: 'kicad' })).content[0].text).toMatch(/\(export/);
@@ -315,7 +321,7 @@ describe('circuit_build upgrades', () => {
   it('dry-runs a build: results and a health delta, nothing kept', async () => {
     const { app } = await rcApp();
     const before = app.engine.doc;
-    const r = data(await callTool(app, 'circuit_build', { dry_run: true, ops: [{ op: 'place', symbol: 'resistor', ref: 'R9', at: [600, 600] }] }));
+    const r = data(await callTool(app, 'circuit_build', { dry_run: true, electrical: true, ops: [{ op: 'place', symbol: 'resistor', ref: 'R9', at: [600, 600] }] }));
     expect(r.dry_run).toBe(true);
     expect(r.delta).toHaveProperty('introduced');
     expect(r.delta.introduced.length).toBeGreaterThan(0);
@@ -481,5 +487,36 @@ describe('agent drawing regressions', () => {
     const rails = ins.parts.filter((c: any) => c.symbol === 'gnd');
     expect(rails).toHaveLength(2);
     for (const c of rails) expect(Object.values(c.pins)[0]).toEqual([expect.any(Number),expect.any(Number),'GND']);
+  });
+});
+
+describe('drawing-first tools', () => {
+  it('creates an editable grid sketch in one step and rolls back an invalid branch', async () => {
+    const app = new App();
+    const sketch = { op: 'schematic', nodes: { a: [0,0], b: [1,0], c: [1,1] },
+      branches: [['a','b','R1','1k'], ['b','c','C1','10n']], grounds: ['c'], labels: { b: 'OUT' } };
+    const build = data(await callTool(app, 'circuit_build', { ops: [sketch] }));
+    expect(build.results[0].nodes.b).toEqual([160, 0]);
+    expect(app.engine.doc.items[build.results[0].parts.R1]).toMatchObject({ x: 80, y: 0, value: '1k' });
+    expect(app.engine.doc.items[build.results[0].parts.C1]).toMatchObject({ x: 160, y: 80, rot: 90 });
+    const report = data(await callTool(app, 'circuit_inspect', {}));
+    expect(report.erc).toBeUndefined();
+    expect(report.layout.looseEnds).toEqual([]);
+    expect(report.visibility).toEqual({ refs: false, values: false });
+    expect(report.shapes[0].text).toBe('OUT');
+    app.engine.undo();
+    expect(app.engine.doc.items).toEqual({});
+    const bad = { ...sketch, branches: [...sketch.branches, ['a','missing']] };
+    expect((await callTool(app, 'circuit_build', { ops: [bad] })).isError).toBe(true);
+    expect(app.engine.doc.items).toEqual({});
+  });
+
+  it('checks collisions only for visible part labels', async () => {
+    const app = new App();
+    const ops = [{ op: 'place', symbol: 'resistor', at: [100,100] },
+      { op: 'shape', kind: 'text', at: [90,65], text: 'Overlay', fontSize: 14 }];
+    expect(data(await callTool(app, 'circuit_build', { ops })).health.layout).toBe('clean');
+    const on = data(await callTool(app, 'circuit_build', { ops: [{ op: 'visibility', refs: true }] }));
+    expect(on.health.layout.labelCollisions[0]).toContain('R1.ref');
   });
 });

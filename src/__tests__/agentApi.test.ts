@@ -241,7 +241,7 @@ describe('agent vision and presence', () => {
       layoutIssues: { overlaps: { a: string; b: string }[]; offGrid: { ref?: string }[] };
       userView: { viewport: { w: number; h: number }; selection: unknown[] };
       erc: { errors: number; warnings: number };
-    }>('doc.inspect');
+    }>('doc.inspect', { includeErc: true });
     expect(report.parts).toHaveLength(2);
     expect(report.parts[0].pins.length).toBeGreaterThanOrEqual(2);
     expect(report.layoutIssues.overlaps.length).toBe(1);
@@ -398,4 +398,12 @@ describe('agent api upgrades', () => {
     expect(paramSchema('string|object — target')).toEqual({ type: ['string', 'object'], description: 'target' });
     expect(paramSchema('(string|object)[]')).toEqual({ type: 'array', items: { type: ['string', 'object'] } });
   });
+});
+
+it('draws grid branches in the live editor without unsolicited electrical checks', async () => {
+  const result = await call<{ parts: Record<string, string> }>('components.schematic', {
+    nodes: { a: [0, 0], b: [1, 0] }, branches: [['a', 'b', 'R1', '1k']],
+  });
+  expect(store.S().doc.items[result.parts.R1]).toMatchObject({ ref: 'R1', x: 80 });
+  expect(await call('doc.inspect')).not.toHaveProperty('erc');
 });

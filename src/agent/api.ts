@@ -1,4 +1,5 @@
 import { current, type Draft } from 'immer';
+import { drawSchematic } from '../model/schematic';
 import catalog from './catalog.json';
 import { circuitToText } from '../io/fileActions';
 import { clipAreaDoc, exportDxf, exportPng, exportSvg, selectionDoc, type SvgOptions } from '../io/export';
@@ -1040,7 +1041,7 @@ export const METHODS: Record<string, Handler> = {
   },
   'doc.inspect': (p, ctx) => {
     const page = ctx.tx.resolvePage(p.page);
-    return inspectLayout(ctx.tx.doc, page, p.includeErc !== false);
+    return inspectLayout(ctx.tx.doc, page, p.includeErc === true);
   },
   'doc.screenshot': async (p, ctx) => {
     let targetParams = p;
@@ -1510,6 +1511,17 @@ export const METHODS: Record<string, Handler> = {
   },
 
   /* ---------------- shapes ---------------- */
+  'components.schematic': (p, ctx) => {
+    const page = ctx.tx.resolvePage(p.page);
+    const before = ctx.tx.doc.items;
+    let result;
+    ctx.tx.edit(page, d => {
+      try { result = drawSchematic(d, p); }
+      catch (e) { fail('bad_params', (e as Error).message); }
+    });
+    ctx.tx.touch(Object.keys(ctx.tx.doc.items).filter(id => !before[id]), page);
+    return result;
+  },
   'shapes.add': (p, ctx) => {
     const page = ctx.tx.resolvePage(p.page);
     let id = '';
