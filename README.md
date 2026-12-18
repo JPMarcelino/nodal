@@ -40,15 +40,25 @@ The whole official KiCad symbol library (10.0.8) is built in, in the Library pan
 Many parts can be drawn more than one way. A symbol with types shows a small **types badge** on its tile; **hover** it for a clean popup preview, and **click** it to open a type picker. N- and P-channel MOSFETs default to the clean **simple-arrow** drawing (**Type A · standard**), with **Type B · source arrow** (3-pin) and **Type C · classic substrate arrow** as alternates; diodes, capacitors and inductors have alternates too. The same preview appears on hover in the command palette, and the type travels with the part.
 
 ### Making your own symbols
-Open the symbol editor with **Ctrl+Shift+N**, the **+ New** button, or **Customise symbol** on any part. It opens the symbol as a page on the canvas itself, so every drawing tool, the parts library, wires, text, ink and the side panels work on it as on a circuit, with its own undo history; **Save** or **Back** returns to the circuit (which autosave and live sessions keep using meanwhile):
-- **Draw:** lines, polylines/polygons, rectangles, circles and text on a grid; parts placed on the page are drawn into the symbol
-- **Pins:** the *Add pins* tool (**N**) places numbered pin markers; drop one near a lead end and it snaps exactly onto it, and wires glued to a pin reach its centre. Drag to move them, double-click to rename.
-- **Style:** line colour, fill colour, line width (presets or any value) and solid or dashed lines, for the selected shapes or for new ones. Leave a colour empty to follow the theme.
-- **Nothing gets lost:** **Save** validates the drawing and builds the symbol while the page is still open — an error leaves the editor and your draft untouched. Closing with unsaved changes (Esc, ×, or clicking outside) asks whether to save, and the draft is restored the next time the editor opens.
-- **Chip / IC builder:** type the pin names for each side and the box, leads, labels and pin numbers are generated
-- **Import SVG:** paste or load an SVG; it is converted and scaled to fit
-- **Code:** a short text format, for precise edits
-- **Drawing type:** set *“Drawing type”* to an existing symbol to save your drawing as a **new type** of it — it then appears in that part's type picker, and you can manage (edit/delete) the other types from the same panel. Everything in the editor snaps to the same 10 px grid.
+Open **My symbols → + New** or press **Ctrl+Shift+N**. Choose a template, draw on the canvas or import SVG. The symbol has its own undo history. **Save** returns to the circuit. **Back to circuit** asks before discarding changes.
+
+- **Generate** builds a block, amplifier or source. Type names on each side, or paste two columns with **Paste pin table**. For example, try the rows below. You can paste directly from a spreadsheet with tabs between columns.
+- **Bus ranges** preserve order and notation. `D[3:0]` expands to `D[3]`, `D[2]`, `D[1]`, `D[0]`. Angle brackets and padded indices work too. Each pin needs a unique ID. The generator accepts up to 1,024 pins.
+- **Revise a generated symbol** by opening Generate again, even after saving. It starts with the last generator inputs. Regenerating replaces manual canvas edits. Undo restores the previous drawing.
+- **Add pin** uses **N** in Nodal and **P** in the Cadence preset. Click near a lead end to snap to it. Press **Esc** when finished. Double-click a pin to rename it or edit its coordinates. With more than six pins, search the Pins section and press Enter to locate a match.
+- **Recovery** keeps separate local drafts for each symbol and one for a new symbol, subject to available browser storage. Save errors keep the editor open. Symbols created from a selection use the original circuit as their starting point and have no recovery draft.
+- **Types** lets you add a drawing to an existing symbol's type picker. Deleting a type after confirmation changes the library immediately.
+
+```csv
+Name,Side
+DATA<7:0>,left
+CLK,left
+Q[0:7],right
+VDD,top
+VSS,bottom
+```
+
+Choose **? → Cadence** to use the Virtuoso-style shortcuts. **M** moves with wires attached, **Shift+M** moves without them, **C** copies, **Q** opens properties, **U** undoes and **F** fits the drawing. Right-drag to zoom into an area. A right-click still opens the context menu, rotates a part during placement or changes the wire bend while wiring. **N** adds text, **Alt+L** draws a line and **Alt+E** edits points. On symbol pages **X** checks the symbol and **Shift+X** checks and saves it.
 
 Your symbols are kept in *My symbols*. Every circuit file also stores a copy of the symbols it uses, so files open correctly on other machines.
 
@@ -106,7 +116,7 @@ The **Explain** button at the end of the tool rail opens a toolbar of annotation
 Ink and callouts are saved with the circuit and exported. Traced nets are temporary; **Esc** clears them.
 
 ### Checking the circuit
-- **Check tab** (**Ctrl+Alt+R**): a live electrical rules check. It lists unconnected pins (open power pins are errors), duplicate reference designators, supply rails shorted together, net labels used only once, nets that reach a single pin, loose wire ends, no-connect flags on wired pins, and parts stacked on the same spot. Markers show each problem on the canvas; click one to select and zoom to it. Put a **no-connect flag** (**Shift+X**) on pins you leave open on purpose.
+- **Electrical checks are optional.** Open **Check** (**Ctrl+Alt+R**) to inspect a circuit. Select **Mark on canvas** to show locations or **Errors only** to hide warnings. Switch tabs or choose **Stop checking** to turn checks off. Checks never block saving, drawing or exporting. The symbol editor checks only whether it can save the symbol.
 - **Find** (**Ctrl+F**): jump to any part (by reference, value or any field), net, label or text.
 - Pins of two parts that touch are connected, just as if a wire joined them.
 
@@ -174,7 +184,7 @@ Two agent workflows, with **different MCP server names**, so you can install bot
 | Seeing it | `circuit_view` with `grid` / `annotate` vision overlays, plus a live browser **review window** | The real canvas, `doc.inspect`, and `doc.screenshot` with `viewport` / `grid` / `annotate` |
 | Install | `claude mcp add nodal …` | `claude mcp add nodal-editor …` |
 
-- **Standalone headless (`nodal`) — the best default for Claude Code / Codex / Cursor / Claude Desktop.** One ~510 KB file (Node ≥ 18, no npm packages) runs Nodal's real circuit engine headless — symbol library and DSL, routing around parts, junctions, nets, rule check, SVG/SPICE/KiCad/BOM/DXF export, undo — behind 11 lean tools. `circuit_build` is a single atomic call with `pin_at` and `beside` placement, `rail` tying pins to supplies, `duplicate`, `group`/`ungroup`, `dry_run`, and a health delta `{fixed, introduced}`. `circuit_view` adds `grid` and `annotate` vision overlays (coordinate rulers, pin labels, ref/coord tags, ERC circles). It also serves a live browser **review window** on `127.0.0.1`: watch the circuit update, use the interactive **ERC · N** popover and click an issue to zoom to it, hover pins for their net, click a pin or wire to highlight its whole net, see live change pulsing (green added, blue modified), double-click pinned notes to edit and drag their pins, undo/redo your markup (including erased and cleared marks), and download the circuit as `.nodal` or SVG in one click. One line installs it ([details](src/mcp/README.md)):
+- **Standalone headless (`nodal`) — the best default for Claude Code / Codex / Cursor / Claude Desktop.** One ~510 KB file (Node ≥ 18, no npm packages) runs Nodal's real circuit engine headless — symbol library and DSL, routing around parts, junctions, nets, rule check, SVG/SPICE/KiCad/BOM/DXF export, undo — behind 11 lean tools. `circuit_build` is a single atomic call with `pin_at` and `beside` placement, `rail` tying pins to supplies, `duplicate`, `group`/`ungroup`, `dry_run`, and a health delta `{fixed, introduced}`. `circuit_view` adds `grid` and `annotate` vision overlays (coordinate rulers, pin labels, ref/coord tags and optional ERC circles). It also serves a live browser **review window** on `127.0.0.1`: watch the circuit update, use the interactive **ERC · N** popover and click an issue to zoom to it, hover pins for their net, click a pin or wire to highlight its whole net, see live change pulsing (green added, blue modified), double-click pinned notes to edit and drag their pins, undo/redo your markup (including erased and cleared marks), and download the circuit as `.nodal` or SVG in one click. One line installs it ([details](src/mcp/README.md)):
   ```bash
   mkdir -p ~/.nodal && curl -fsSLo ~/.nodal/nodal-mcp.mjs https://jpmarcelino.github.io/nodal/nodal-mcp.mjs && claude mcp add nodal -- node ~/.nodal/nodal-mcp.mjs
   ```

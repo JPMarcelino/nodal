@@ -5,10 +5,11 @@ import { exportSvg } from '../io/export';
 import { listOtherCircuits, onVersionsChanged } from '../io/versionStore';
 import type { Version } from '../model/versions';
 import * as A from '../store/actions';
+import { PIN_SYMBOL, isPin } from '../model/symbolPage';
 import { getSymbol } from '../model/registry';
 import type { CircuitDoc, Item } from '../model/types';
 import { fileNew, openExample, openFromHistory } from '../io/fileActions';
-import { COMMAND_MAP, keysFor, prettyKey } from '../store/commands';
+import { COMMAND_MAP, keysFor, prettyKey, symbolPinKey } from '../store/commands';
 import { isExplainTool, useExplain } from '../store/explain';
 import { firstVisit, readOnly, S, set, useStore } from '../store/store';
 import { viewDoc } from '../model/pages';
@@ -45,7 +46,7 @@ function isEmpty(o: object): boolean {
 /** The welcome screen shows on an empty page while editing (not presenting, not in View mode or as a session guest). */
 function useWelcomeShown(): boolean {
   const empty = useStore((s) => isEmpty(viewDoc(s.doc, s.page).items));
-  const idle = useStore((s) => s.tool === 'select' && !s.placing && !readOnly(s) && !s.exportArea);
+  const idle = useStore((s) => !s.symbolSession && s.tool === 'select' && !s.placing && !readOnly(s) && !s.exportArea);
   const presenting = useExplain((s) => s.presenting !== null);
   return empty && idle && !presenting;
 }
@@ -79,8 +80,17 @@ export const HintBar = memo(function HintBar({ gesture, editingText }: { gesture
   const explainUi = useExplain((s) => s.presenting !== null || s.traces.length > 0);
   const welcome = useWelcomeShown();
 
+  const symbolHint = useStore((s) => {
+    if (!s.symbolSession) return '';
+    if (s.placing?.symbol === PIN_SYMBOL) return 'Click a lead end or grid point to add a pin · ' + markedKey('Escape') + ' stops placing';
+    if (s.placing || s.tool !== 'select') return '';
+    if (s.selection.length === 1 && isPin(s.doc.items[s.selection[0]])) return 'Double-click to rename · Arrow keys nudge · ' + markedKey('Escape') + ' deselects';
+    if (s.selection.length) return '';
+    const pinKey = symbolPinKey();
+    return 'Draw a body or place a part · ' + (pinKey ? KEY_OPEN + pinKey + KEY_CLOSE + ' adds pins' : 'Add pins at wire ends') + ' · ' + markedKey('file.save') + ' saves the symbol';
+  });
   if (!show || toasting || explainUi || isExplainTool(tool) || (welcome && !gesture)) return null;
-  const text = hintFor({
+  const text = (!gesture && !editingText && symbolHint) || hintFor({
     tool,
     placing,
     keepPlacing: toolLock || cadence,

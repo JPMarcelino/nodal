@@ -90,7 +90,7 @@ The panel is a draggable HUD — drag its header anywhere on the canvas; double-
 
 **user** (acts on the user's view, on purpose): `select`, `show`, `setPage`, `setFollow`
 
-**doc**: `get`, `summary`, `inspect` (full layout diagnostics: overlapping parts, off-grid items, label collisions, wires through part bodies, optional loose ends and ERC with `includeErc:true`), `new`, `load`, `rename`, `settings`, `setSettings`, `insert`, `save`, `export` (svg / png / dxf / spice / kicad / bom / json), `screenshot` (PNG, which MCP clients receive as an image; `viewport` captures exactly what the user sees, `grid` adds coordinate rulers, `annotate` adds ref/(x,y), pin and ERC badges, `ids` / `rect` crop the shot), `stats`
+**doc**: `get`, `summary`, `inspect` (full layout diagnostics: overlapping parts, off-grid items, label collisions, wires through part bodies, optional loose ends and ERC with `includeErc:true`), `new`, `load`, `rename`, `settings`, `setSettings`, `insert`, `save`, `export` (svg / png / dxf / spice / kicad / bom / json), `screenshot` (PNG, which MCP clients receive as an image; `viewport` captures exactly what the user sees, `grid` adds coordinate rulers, `annotate` adds ref/(x,y), and pin badges, `includeErc:true` adds ERC markers, `ids` / `rect` crop the shot), `stats`
 
 **pages**: `list`, `add`, `rename`, `delete`, `duplicate`, `move`
 
@@ -119,7 +119,7 @@ The bridge publishes six MCP resources:
 | `nodal://doc/summary` | compact circuit overview (pages, bounds, parts, wires, nets) |
 | `nodal://doc/nets` | every electrical net with its connected pins and labels |
 | `nodal://doc/check` | current ERC errors and warnings |
-| `nodal://doc/inspect` | full spatial inspection with pin coordinates, layout issues and ERC |
+| `nodal://doc/inspect` | full spatial inspection with pin coordinates and layout issues |
 | `nodal://app/state` | what the user is looking at: page, selection, tool, viewport, theme, read-only state |
 | `nodal://session/status` | agent session, guard mode, working page and writable status |
 

@@ -722,7 +722,7 @@ const DESTRUCTIVE_METHODS = new Set([
 
 const MCP_RESOURCES = [
   { uri: 'nodal://doc/summary', name: 'Circuit Summary', description: 'Compact overview of the open circuit: pages, bounds, parts, wires, shapes and nets.', mimeType: 'application/json', method: 'doc.summary' },
-  { uri: 'nodal://doc/inspect', name: 'Layout & Pin Inspection', description: 'Full spatial & electrical inspection: bounds, user viewport & selection, all parts with pin coordinates, layout issues, and ERC.', mimeType: 'application/json', method: 'doc.inspect' },
+  { uri: 'nodal://doc/inspect', name: 'Layout & Pin Inspection', description: 'Spatial inspection with bounds, viewport, selection, part pin coordinates, and layout issues.', mimeType: 'application/json', method: 'doc.inspect' },
   { uri: 'nodal://doc/nets', name: 'Electrical Nets', description: 'All computed electrical nets with connected pins and labels.', mimeType: 'application/json', method: 'nets.list' },
   { uri: 'nodal://doc/check', name: 'Electrical Rules Check (ERC)', description: 'Current ERC errors and warnings on the open circuit.', mimeType: 'application/json', method: 'check.run' },
   { uri: 'nodal://app/state', name: 'App & User State', description: 'What the human is looking at: page, selection, tool, viewport, theme, and read-only state.', mimeType: 'application/json', method: 'app.state' },

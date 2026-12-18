@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "Nodal Agent Bridge API",
-    "version": "1.5.0",
+    "version": "1.6.0",
     "description": "Local HTTP API of the Nodal agent bridge (`nodal-agent.mjs`). It lets AI agents, scripts and other programs drive a running Nodal window (web or desktop): place and wire parts, draw, manage pages and symbols, run the electrical rules check, read nets, export and take screenshots. Each change shows up live on the canvas with the agent's own cursor and stays off the user's undo history.\n\nThe bridge listens on 127.0.0.1 only. Start it with `node nodal-agent.mjs` (download: https://jpmarcelino.github.io/nodal/nodal-agent.mjs), then open Nodal and choose File -> AI agent link. All circuit operations are JSON-RPC style calls to `POST /rpc` with `{method, params}`; pick a method from the examples list. The same methods are available as MCP tools (`claude mcp add nodal -- node nodal-agent.mjs mcp`).\n\nNodal agent API. You drive a live Nodal window: every edit appears on the user's canvas as you make it, with your own cursor and an activity log. Your work is independent of the user's selection, tool, page and viewport: always pass explicit ids, coordinates and (optionally) a page; nothing here reads what the user clicked. Edits you make are not on the user's undo stack (use history.undo for yours).\n\nWorkflow: session.start {name, goal} first, then build, then session.done {summary}. While you are working the user may be prevented from editing what you made (the guard; the user decides). Use session.say to narrate, doc.screenshot to look at the result, components.schematic for a grid of two-pin branches. Only verify wiring with check.run when requested.\n\nCoordinates: world pixels, x right, y DOWN. The grid is doc.settings.grid (default 10); keep parts and wire points on it. A typical 2-pin part (resistor) is 60–80 px long. Rotation is 0/90/180/270 clockwise.\n\nItems (doc.items, keyed by id): component (a placed symbol: symbol, x, y = its centre, rot, flipX, ref like R1, value like 10k, props), wire (a, b endpoints + pts bends), junction (solder dot x, y), shape (kind rect|zone|ellipse|polygon|line|arrow|text|image|ink|callout|frame, box x y w h, styling). Wire endpoints: {kind:'port', comp, port} | {kind:'junction', id} | {kind:'free', x, y}.\n\nWiring: prefer wires.connect with port targets ({ref:'R1', port:'2'} or {comp:id, port:'name or id'}); it routes orthogonally around parts and makes junctions where you land on a wire. components.ports tells you each pin's id, name and absolute position. Nets also join by name: place 'net-label' / 'gnd' / 'vcc' symbols with the same value on several pins.\n\nPages: a document has one or more pages; methods taking 'page' default to your working page (session.setPage), never the user's page.\n\nSymbols: symbols.list / symbols.get give the library (ids like 'resistor', 'capacitor', 'dc-source', 'gnd', 'vcc', 'net-label', 'opamp'). symbols.create adds a custom symbol drawn in the symbol DSL: one command per line — W w (stroke width), SC colour, FC colour, DA 1|0 (dashed), L x1 y1 x2 y2 … (polyline), G … (closed polygon, GF filled, GB background-filled), R x y w h [rx] (RF, RB), C cx cy r (CF, CB), E cx cy rx ry, A cx cy r a1 a2 (arc, degrees clockwise from +x), P <svg path> (PF, PB), T x y size s|m|e text. Ports: 'name:x,y name2:x,y' in symbol-local px (origin top-left).\n\nBatching: batch {calls:[{method, params}]} runs many edits as ONE step (one undo, one repaint); later calls can use ids from earlier ones via \"$0.id\" / \"$2.ids.0\" strings (result of call #n, dotted path).\n\nErrors come back as {error:{code, message}}. Read-only methods never change anything.\n\nShortcuts: a pin can be written \"R1.2\" or \"U1.VCC\" wherever a wire target is taken (wires.connect, wires.connectMany, wires.net, wires.unsolder pin, nets.of pin). wires.net joins a whole net in one call. components.place beside {of, side} puts a part next to another without computing coordinates. Refs match any case and unknown names come back with did-you-mean suggestions. batch includeHealth returns the rule check of the result in the same call.",
     "license": {
       "name": "MIT",
@@ -2282,7 +2282,7 @@
       "Call_doc_inspect": {
         "type": "object",
         "title": "doc.inspect",
-        "description": "Full single-call spatial & electrical inspection: bounds, user's current viewport & selection, every part with exact pin coordinates & net names, layout issues (overlapping parts, off-grid items, dangling wire ends, wires running through part bodies: wiresThroughParts), and optional ERC issues. Focus on the drawing unless electrical checks are requested.",
+        "description": "Full single-call spatial & electrical inspection: bounds, user's current viewport & selection, every part with exact pin coordinates & net names, layout issues (overlapping parts, off-grid items, label collisions, wiresThroughParts), and optional dangling wire ends and ERC issues. Focus on the drawing unless electrical checks are requested.",
         "required": [
           "method"
         ],
@@ -2302,7 +2302,7 @@
               },
               "includeErc": {
                 "type": "boolean",
-                "description": "include ERC issues (default false)"
+                "description": "include ERC issues and dangling wire ends (default false)"
               }
             },
             "additionalProperties": true
@@ -2571,7 +2571,7 @@
       "Call_doc_screenshot": {
         "type": "object",
         "title": "doc.screenshot",
-        "description": "Renders a page (or items / an area / the user's current viewport) to a PNG so you can see the drawing. A crop (ids / rect / viewport) leaves out the title block; ids must be on one page. Optionally overlays world-coordinate grid rulers (grid:true) and component/pin/ERC badges (annotate:true; rule-check marks come from the whole circuit). Returns base64 PNG plus its world bounds, scale and page.",
+        "description": "Renders a page (or items / an area / the user's current viewport) to a PNG so you can see the drawing. A crop (ids / rect / viewport) leaves out the title block; ids must be on one page. Optionally overlays world-coordinate grid rulers (grid:true) and component/pin badges (annotate:true). With includeErc:true, overlays rule-check marks from the whole circuit. Returns base64 PNG plus its world bounds, scale and page.",
         "required": [
           "method"
         ],
@@ -2608,7 +2608,11 @@
               },
               "annotate": {
                 "type": "boolean",
-                "description": "overlay component ref/(x,y), pin labels and ERC markers"
+                "description": "overlay component ref/(x,y) and pin labels"
+              },
+              "includeErc": {
+                "type": "boolean",
+                "description": "overlay ERC markers (default false)"
               },
               "theme": {
                 "type": "string",
@@ -3817,7 +3821,7 @@
       "Call_components_place": {
         "type": "object",
         "title": "components.place",
-        "description": "Places a part from the library, centred on x, y (or at {x,y}, or beside another item). Returns its id, ref and pins with absolute positions (wire to those). Unknown symbols get did-you-mean suggestions. (Changes the circuit; undoable with history.undo.)",
+        "description": "Places a part from the library, centred on x, y (or at {x,y}, or beside another item). Omit ref and value for a blank symbol. The generated ref stays invisible and works for wiring. Returns its id, ref and pins with absolute positions (wire to those). Unknown symbols get did-you-mean suggestions. (Changes the circuit; undoable with history.undo.)",
         "required": [
           "method"
         ],

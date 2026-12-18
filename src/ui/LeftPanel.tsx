@@ -16,7 +16,7 @@ import { PRESET_CATEGORIES, SHAPE_PRESETS, searchPresets, type ShapePreset } fro
 import { isPathShape } from '../model/path';
 import * as A from '../store/actions';
 import { S, mutate, readOnly, removeSymbolFromLibrary, select, set, toast, toggleFavorite, useStore, useViewDoc } from '../store/store';
-import { CheckPanel, useErcIssues } from './CheckPanel';
+import { CheckPanel } from './CheckPanel';
 import { confirmDelete } from './Ask';
 import { HistoryPanel } from './HistoryPanel';
 import { NetsPanel } from './NetsPanel';
@@ -761,15 +761,8 @@ function Layers() {
   );
 }
 
-/** Count of rule-check findings on the Check tab (red when any are errors). */
-function CheckBadge() {
-  const issues = useErcIssues();
-  if (!issues.length) return null;
-  const errors = issues.some((i) => i.severity === 'error');
-  return <span className={errors ? 'tab-badge error' : 'tab-badge'}>{issues.length > 99 ? '99+' : issues.length}</span>;
-}
-
 export function LeftPanel() {
+  const symbol = useStore((s) => !!s.symbolSession);
   const tab = useStore((s) => s.leftTab);
   const width = usePanelWidth('left', useStore((s) => s.prefs.leftWidth));
   return (
@@ -785,9 +778,9 @@ export function LeftPanel() {
         <button className={tab === 'nets' ? 'active' : ''} onClick={() => set({ leftTab: 'nets' })} title="Nets in this circuit">
           Nets
         </button>
-        <button className={tab === 'check' ? 'active' : ''} onClick={() => set({ leftTab: 'check' })} title="Electrical rules check">
-          Check <CheckBadge />
-        </button>
+        {!symbol && <button className={tab === 'check' ? 'active' : ''} onClick={() => set({ leftTab: tab === 'check' ? 'library' : 'check' })} title="Run electrical checks while this tab is open" aria-pressed={tab === 'check'}>
+          Check
+        </button>}
         <button className={tab === 'history' ? 'active' : ''} onClick={() => set({ leftTab: 'history' })} title="Version history" aria-label="Version history">
           <History size={15} />
         </button>

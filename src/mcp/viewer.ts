@@ -31,6 +31,8 @@ interface Client {
   theme: Theme;
   page: string | null;
   sentRev: number;
+  /** This tab asked for the rule check (off by default). */
+  erc: boolean;
 }
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -178,7 +180,7 @@ export class Viewer implements ViewerLink {
     }
     const ws = acceptUpgrade(req, socket, head);
     if (!ws) return;
-    const c: Client = { ws, theme: url.searchParams.get('theme') === 'dark' ? 'dark' : 'light', page: null, sentRev: -1 };
+    const c: Client = { ws, theme: url.searchParams.get('theme') === 'dark' ? 'dark' : 'light', page: null, sentRev: -1, erc: false };
     this.clientsSet.add(c);
     ws.onclose = () => {
       this.clientsSet.delete(c);
@@ -211,13 +213,13 @@ export class Viewer implements ViewerLink {
     }, 40);
   }
 
-  private scene(page: string, theme: Theme) {
-    const key = `${this.app.engine.rev}|${page}|${theme}`;
+  private scene(page: string, theme: Theme, erc: boolean) {
+    const key = `${this.app.engine.rev}|${page}|${theme}|${erc ? 'erc' : ''}`;
     let hit = this.cache.get(key);
     if (!hit) {
       const doc = this.app.engine.doc;
       const { svg, box } = sceneSvg(doc, page, theme);
-      hit = { svg, box, meta: viewerMeta(doc, page) };
+      hit = { svg, box, meta: viewerMeta(doc, page, erc) };
       if (this.cache.size > 8) this.cache.clear();
       this.cache.set(key, hit);
     }
@@ -230,7 +232,7 @@ export class Viewer implements ViewerLink {
     // a page that went away (new / open / load / deleted) sends the tab back to the agent's page
     if (c.page && !pages.some((p) => p.id === c.page)) c.page = null;
     const page = c.page ?? e.page;
-    const s = this.scene(page, c.theme);
+    const s = this.scene(page, c.theme, c.erc);
     c.sentRev = e.rev;
     c.ws.send(
       JSON.stringify({
@@ -265,6 +267,10 @@ export class Viewer implements ViewerLink {
     switch (m?.t) {
       case 'theme':
         c.theme = m.theme === 'dark' ? 'dark' : 'light';
+        this.sendScene(c);
+        break;
+      case 'erc':
+        c.erc = m.on === true;
         this.sendScene(c);
         break;
       case 'page':

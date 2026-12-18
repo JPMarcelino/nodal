@@ -105,13 +105,13 @@ select{background:var(--panel);color:var(--ink);border:1px solid var(--line);bor
     <button id="zout" title="Zoom out (-)" aria-label="Zoom out">−</button><button id="fit" title="Fit (F)">Fit</button><button id="zin" title="Zoom in (+)" aria-label="Zoom in">+</button>
     <span class="sep"></span>
     <button id="gridBtn" title="Grid (G)" aria-label="Grid">#</button>
-    <button id="ercBtn" title="Rule check: issues list and markers" aria-expanded="false">ERC <span class="badge ok" id="ercCount">0</span></button>
+    <button id="ercBtn" title="Rule check (off until you turn it on)" aria-expanded="false">ERC <span class="badge" id="ercCount">off</span></button>
     <button id="themeBtn" title="Theme (T)" aria-label="Theme">◐</button>
     <span class="sep"></span>
     <a class="btn" id="dlNodal" title="Download the circuit (.nodal)" download>⤓ .nodal</a>
     <a class="btn wide" id="dlSvg" title="Download this page as SVG" download>⤓ SVG</a>
     <div id="ercPop" role="dialog" aria-label="Rule check issues">
-      <div class="hd"><span id="ercHead">No rule-check issues</span><label><input type="checkbox" id="ercMarks" checked> markers</label></div>
+      <div class="hd"><span id="ercHead">Rule check is off</span><span><label><input type="checkbox" id="ercOn"> check</label> <label><input type="checkbox" id="ercMarks" checked> markers</label></span></div>
       <div id="ercList"></div>
     </div>
   </div>
@@ -289,7 +289,13 @@ function redrawAnn() {
 }
 const ercItems = () => (S.scene ? S.scene.meta.erc : []);
 function ercUi() {
+  const on = !!(S.scene && S.scene.meta.ercOn); $('ercOn').checked = on;
   const list = ercItems(); const errs = list.filter((e) => e.sev === 'error').length;
+  if (!on) {
+    $('ercCount').textContent = 'off'; $('ercCount').className = 'badge';
+    $('ercBtn').title = 'Rule check is off — click to turn it on';
+    $('ercHead').textContent = 'Rule check is off'; $('ercList').replaceChildren(); return;
+  }
   const c = $('ercCount'); c.textContent = list.length; c.className = 'badge ' + (errs ? 'err' : list.length ? 'warn' : 'ok');
   $('ercBtn').title = list.length ? `${errs} error(s), ${list.length - errs} warning(s) — click to list them` : 'Rule check: no issues';
   $('ercHead').textContent = list.length ? `${errs} error${errs === 1 ? '' : 's'}, ${list.length - errs} warning${list.length - errs === 1 ? '' : 's'} — click one to go there` : 'No rule-check issues on this page';
@@ -599,6 +605,7 @@ $('zout').onclick = () => { const r = stage.getBoundingClientRect(); zoomAt(0.8,
 $('gridBtn').onclick = () => { S.grid = !S.grid; $('grid').setAttribute('display', S.grid ? 'inline' : 'none'); $('gridBtn').classList.toggle('on', S.grid); };
 $('ercBtn').onclick = (e) => { e.stopPropagation(); const pop = $('ercPop'); const open = !pop.classList.contains('show'); pop.classList.toggle('show', open); $('ercBtn').setAttribute('aria-expanded', String(open)); };
 $('ercPop').onclick = (e) => e.stopPropagation();
+$('ercOn').onchange = (e) => { send({ t: 'erc', on: e.target.checked }); };
 $('ercMarks').onchange = (e) => { S.erc = e.target.checked; drawErc(); };
 $('themeBtn').onclick = () => { S.theme = S.theme === 'dark' ? 'light' : 'dark'; store.set('nodal-mcp-theme', S.theme); document.body.classList.toggle('dark', S.theme === 'dark'); send({ t: 'theme', theme: S.theme }); };
 $('pages').onchange = (e) => { goPage(e.target.value); };

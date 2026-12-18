@@ -159,6 +159,8 @@ export interface AppState {
   symbolSeed: (SelectionDrawing & { ids: string[] }) | null;
   leftPanel: boolean;
   rightPanel: boolean;
+  ercMarkers: boolean;
+  ercErrorsOnly: boolean;
   leftTab: 'library' | 'layers' | 'nets' | 'check' | 'history';
   prefs: Prefs;
   userLibrary: Record<string, SymbolDef>;
@@ -213,7 +215,7 @@ const DEFAULT_PREFS: Prefs = {
   touch: 'auto',
   autosave: true,
   showMinimap: true,
-  showPortMarkers: true,
+  showPortMarkers: false,
   uiScale: 1,
   shortcuts: 'nodal',
   wireAvoid: true,
@@ -281,6 +283,8 @@ export const useStore = create<AppState>(() => ({
   symbolSeed: null,
   leftPanel: true,
   rightPanel: true,
+  ercMarkers: false,
+  ercErrorsOnly: false,
   leftTab: 'library',
   prefs: { ...DEFAULT_PREFS, ...load<Partial<Prefs>>(LS.prefs, {}) },
   userLibrary,
@@ -603,7 +607,7 @@ export function replaceDoc(doc: CircuitDoc, filePath: string | null = null) {
   // gesture instead of letting its next update clobber the new document
   if (inGesture()) endGesture(false);
   if (S().symbolSession) toast('Closed the symbol editor without saving', 'info');
-  set({ symbolSession: null, placing: null, doc, page: lastPage(doc), past: [], future: [], selection: [], scope: undefined, dirty: false, filePath, highlight: null, wirePart: null, exportArea: null, exportScope: null });
+  set({ ...(S().leftTab === 'check' ? { leftTab: 'library' as const } : {}), symbolSession: null, placing: null, doc, page: lastPage(doc), past: [], future: [], selection: [], scope: undefined, dirty: false, filePath, highlight: null, wirePart: null, exportArea: null, exportScope: null });
 }
 
 export function newDoc() {
@@ -705,18 +709,15 @@ export function setPrefs(p: Partial<Prefs>) {
 }
 
 export function saveUserSymbol(def: SymbolDef) {
-  const lib = { ...S().userLibrary, [def.id]: def };
-  setUserLibrary(lib);
-  set({ userLibrary: lib });
-  localStorage.setItem(LS.lib, JSON.stringify(lib));
+  mergeUserSymbols({ [def.id]: def });
 }
 
 /** Merges a set of symbols into "My symbols" (used by share / import). */
 export function mergeUserSymbols(incoming: Record<string, SymbolDef>): void {
   const lib = { ...S().userLibrary, ...incoming };
+  localStorage.setItem(LS.lib, JSON.stringify(lib));
   setUserLibrary(lib);
   set({ userLibrary: lib });
-  localStorage.setItem(LS.lib, JSON.stringify(lib));
 }
 
 export function deleteUserSymbol(id: string) {

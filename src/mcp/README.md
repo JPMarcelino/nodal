@@ -61,7 +61,7 @@ port when that is busy; `viewer_open` tells the agent the URL (with its key) to 
 | `circuit_build` | atomic batch of ops (`schematic`, `visibility`, `flow`, `place`, `connect`, `net`, `wire`, `junction`, `label`, `move`, `rotate`, `flip`, `align`, `distribute`, `update`, `swap`, `delete`, `shape`, `note`, `reroute`, `unsolder`, `symbol`, `annotate`). `place` supports `pin_at` (put a named pin at a point) and `beside` (place next to another part); `rail` ties pins to gnd / vcc / net-label symbols; `duplicate` copies parts with their wires; `group` / `ungroup`; `dry_run` tries the ops without keeping them. Every call returns per-op results, the circuit health and the delta `{fixed, introduced}`; `"$0"` / `"$0.2"` refer to earlier ops; any error rolls everything back |
 | `circuit_check` | full ERC (with ignore / unignore keys), netlist and layout diagnostics |
 | `circuit_export` | `svg`, `png` (via a viewer tab), `spice`, `kicad`, `bom`, `dxf`, `nodal`; optional `path`. `ids` works across `svg`, `png`, `spice`, `kicad`, `bom` and `dxf`, and `max_size` caps the longest side of a PNG |
-| `circuit_view` | picture of the page with the human's sketches and notes on top (PNG when a viewer tab is open, else SVG); `grid` adds world-coordinate rulers, `annotate` adds ref/(x,y) tags, pin labels and ERC circles; `ids` crops, `max_size` caps the PNG |
+| `circuit_view` | picture of the page with the human's sketches and notes on top (PNG when a viewer tab is open, else SVG); `grid` adds world-coordinate rulers, `annotate` adds ref/(x,y) tags and pin labels (ERC circles only with `electrical:true`); `ids` crops, `max_size` caps the PNG |
 | `circuit_file` | `new {name?, overwrite?}` / `open` / `save` / `load` / `undo` / `redo` / `history` / `pages` / `page_add` / `page_use` / `page_rename` / `page_delete` / `page_duplicate` / `rename` / `settings`. With `--file` the circuit autosaves after every change; `new` detaches an existing file by default (pass `overwrite:true` to keep writing to it), so a fresh circuit never overwrites your saved one |
 | `symbols_search` | library search with sizes and pin offsets. Common EE aliases work (`nmos`, `pmos`, `cap`, `res`, `op-amp`, `555`, `ground`, …), and typos fall back to fuzzy matches; `id` gives one symbol in full with its DSL |
 | `symbol_define` | custom symbol from the symbol DSL; `hideLabels` hides its ref / value labels |
@@ -96,8 +96,11 @@ Omit `ref` and `value` to draw an unlabelled part. Its generated reference still
 works for wiring. Supplying a name or value displays it. Use `showRef:false`
 for a named wiring handle without a caption, or
 `{"op":"visibility","refs":false,"values":false}` to hide labels across the document.
-Electrical checks are optional. Request `electrical:true` in build or inspect,
-or use `circuit_check` for a full report.
+Electrical checks are optional and off by default, even for electrically invalid
+drawings. Request `electrical:true` in build, inspect or `circuit_view` (with
+`annotate`), or use `circuit_check` for a full report. The viewer's **ERC** badge
+stays `off` until you tick *check* in its popover. Layout diagnostics (overlaps,
+off-grid, wires through parts) always run.
 
 ## Draw a flowchart with circuit_build
 

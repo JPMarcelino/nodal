@@ -6,7 +6,7 @@ import * as A from '../store/actions';
 import { goToItems, mutate, readOnly, select, set, useStore } from '../store/store';
 import { useSettledDoc } from './useSettledDoc';
 
-/** One rule check per document, shared by the tab badge, the panel and the canvas markers. */
+/** One rule check per document, shared by the panel and the canvas markers. */
 const ercCache = new WeakMap<CircuitDoc, ErcIssue[]>();
 function ercOf(doc: CircuitDoc): ErcIssue[] {
   let issues = ercCache.get(doc);
@@ -49,14 +49,15 @@ function restoreAll() {
 export function CheckPanel() {
   const doc = useStore((s) => s.doc);
   const { active: issues, ignored } = useErcResult();
-  const [only, setOnly] = useState<'all' | 'error'>('all');
+  const errorsOnly = useStore(s => s.ercErrorsOnly);
+  const markers = useStore(s => s.ercMarkers);
   const [closed, setClosed] = useState<Set<ErcRule>>(new Set());
   const [ignoredOpen, setIgnoredOpen] = useState(false);
   // ignoring / restoring findings changes the document, so View mode just reads them
   const ro = useStore(readOnly);
   useEffect(() => () => set({ layerHover: [] }), []);
 
-  const shown = only === 'error' ? issues.filter((i) => i.severity === 'error') : issues;
+  const shown = errorsOnly ? issues.filter((i) => i.severity === 'error') : issues;
   const groups = new Map<ErcRule, ErcIssue[]>();
   for (const i of shown) groups.set(i.rule, [...(groups.get(i.rule) ?? []), i]);
   const errors = issues.filter((i) => i.severity === 'error').length;
@@ -81,7 +82,7 @@ export function CheckPanel() {
               <AlertTriangle size={14} /> {warnings} warning{warnings === 1 ? '' : 's'}
             </span>
             <span className="spacer" />
-            <button className={only === 'error' ? 'chip active' : 'chip'} onClick={() => setOnly(only === 'error' ? 'all' : 'error')} title="Show only errors">
+            <button className={errorsOnly ? 'chip active' : 'chip'} onClick={() => set({ ercErrorsOnly: !errorsOnly })} title="Show only errors">
               Errors only
             </button>
           </>
@@ -92,7 +93,13 @@ export function CheckPanel() {
           </span>
         )}
       </div>
+      <div className="check-summary">
+        <label className="check"><input type="checkbox" checked={markers} onChange={e => set({ ercMarkers: e.target.checked })} /> Mark on canvas</label>
+        <span className="spacer" />
+        <button className="link-btn" onClick={() => set({ leftTab: 'library' })}>Stop checking</button>
+      </div>
       <div className="check-list">
+        {errorsOnly && !errors && warnings > 0 && <div className="empty-note">No errors. Turn off Errors only to see warnings.</div>}
         {[...groups].map(([rule, list]) => {
           const open = !closed.has(rule);
           return (
@@ -189,7 +196,7 @@ export function CheckPanel() {
           </section>
         )}
       </div>
-      <div className="layer-foot muted small">Updates as you edit · place a no-connect flag (Shift+X) on pins left open on purpose</div>
+      <div className="layer-foot muted small">Checks run only while this tab is open. They never block saving or export.</div>
     </div>
   );
 }

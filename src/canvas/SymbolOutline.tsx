@@ -25,7 +25,7 @@ export const SymbolOutline = memo(function SymbolOutline({ doc, z }: { doc: Circ
     } catch {
       /* duplicate pin names: drawn below */
     }
-    const pins = pagePins(doc);
+    const pins = pagePins(doc).filter(p => !p.hidden);
     const count = new Map<string, number>();
     for (const p of pins) count.set(pinId(p.ref), (count.get(pinId(p.ref)) ?? 0) + 1);
     return { box, pins, dup: (ref: string) => (count.get(pinId(ref)) ?? 0) > 1 };
@@ -88,6 +88,11 @@ export const SymbolOutline = memo(function SymbolOutline({ doc, z }: { doc: Circ
           <g key={p.id} className={d ? 'symbol-pin-guide dup' : 'symbol-pin-guide'}>
             <line x1={p.x} y1={p.y} x2={ex} y2={ey} strokeWidth={1.4 * k} />
             <polygon points={head} />
+            {(z >= 0.75 || d) && (
+              <text x={ex + dx * 9 * k} y={ey + dy * 14 * k + 4 * k} textAnchor={dx < 0 ? 'end' : dx > 0 ? 'start' : 'middle'} fontSize={11 * k}>
+                {p.ref}
+              </text>
+            )}
             {d && <circle cx={p.x} cy={p.y} r={10} strokeWidth={1.6 * k} className="symbol-pin-dup" />}
           </g>
         );

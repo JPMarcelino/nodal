@@ -106,7 +106,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: 'circuit_view',
     title: 'View circuit',
-    description: "Picture of the page with the human's sketches and notes drawn on top. PNG image when a viewer tab is open (it rasterizes), else the SVG text. grid:true adds world-coordinate rulers, annotate:true part ref/(x,y) tags, pin labels and ERC markers.",
+    description: "Picture of the page with the human's sketches and notes drawn on top. PNG image when a viewer tab is open (it rasterizes), else the SVG text. grid:true adds world-coordinate rulers, annotate:true part ref/(x,y) tags and pin labels. ERC markers only with electrical:true.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -115,7 +115,8 @@ export const TOOLS: ToolDef[] = [
         annotations: S('boolean', 'draw human markup (default true)'),
         ids: { ...ids, description: 'crop to these items' },
         grid: S('boolean', 'coordinate rulers'),
-        annotate: S('boolean', 'ref/(x,y), pin and ERC labels'),
+        annotate: S('boolean', 'ref/(x,y) and pin labels'),
+        electrical: S('boolean', 'with annotate: also mark ERC issues (default off)'),
         max_size: S('number', 'longest PNG side in px (default 1400)'),
         format: S('string', 'auto (default), png or svg', { enum: ['auto', 'png', 'svg'] }),
       },
@@ -432,7 +433,7 @@ const HANDLERS: Record<string, Handler> = {
     const pg = pageOf(app, a.page);
     const th = themeOf(a.theme);
     const sel = a.ids ? resolveIds(doc, a.ids) : undefined;
-    const { svg, box } = viewSvg(doc, pg, a.annotations === false ? [] : app.human.annotations, th, { ids: sel, grid: !!a.grid, annotate: !!a.annotate });
+    const { svg, box } = viewSvg(doc, pg, a.annotations === false ? [] : app.human.annotations, th, { ids: sel, grid: !!a.grid, annotate: !!a.annotate, electrical: a.electrical === true });
     const max = Math.min(4096, Math.max(200, Number(a.max_size) || 1400));
     const info = { box: [r1(box.x), r1(box.y), r1(box.w), r1(box.h)], annotations: app.human.annotations.filter((x) => x.page === pg).length };
     if (a.format !== 'svg') {

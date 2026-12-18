@@ -6,6 +6,7 @@ import { instanceSymbol } from './registry';
 import { arcNodes, closeLoop, packPath, type PathNode } from './path';
 import { packPoly } from './polygon';
 import { PIN_SYMBOL } from './symbols';
+import { validDraft } from './symbols/generator';
 import { inferSide, type SymbolSource } from './symbols/dsl';
 import type { CircuitDoc, ComponentItem, Fill, Group, Item, Point, PortDef, Prim, ShapeItem, SymbolDef } from './types';
 
@@ -21,6 +22,7 @@ export { PIN_DEF, PIN_SYMBOL } from './symbols';
 
 /** The editable page a symbol was drawn on (stored in its source). */
 export interface SymbolPage {
+  generator?: CircuitDoc['generator'];
   items: Record<string, Item>;
   groups: Record<string, Group>;
   /** Symbols of parts placed on the page (so they reopen even when no longer in the library). */
@@ -48,7 +50,7 @@ export function makePin(doc: CircuitDoc, p: Point, name = nextPinName(doc)): Com
   const c = makeComponent(doc, PIN_SYMBOL, p.x, p.y);
   c.ref = name;
   delete c.autoRef;
-  c.showRef = true;
+  c.showRef = false; // SymbolOutline positions the name outside the drawing.
   c.showValue = false;
   return c;
 }
@@ -65,7 +67,7 @@ const PAGE = '#fffdf9';
 export function storedPage(src: Pick<SymbolSource, 'page'> | null | undefined): SymbolPage | null {
   const p = src?.page;
   if (!p || typeof p !== 'object' || typeof p.items !== 'object') return null;
-  return { items: p.items, groups: p.groups ?? {}, symbols: p.symbols ?? {} };
+  return { generator: validDraft(p.generator) ? p.generator : undefined, items: p.items, groups: p.groups ?? {}, symbols: p.symbols ?? {} };
 }
 
 /**
@@ -76,7 +78,9 @@ export function storedPage(src: Pick<SymbolSource, 'page'> | null | undefined): 
 export function symbolDoc(name: string, prims: Prim[], ports: PortDef[], page?: SymbolPage | null): CircuitDoc {
   const doc = createDoc(name);
   if (page) {
+    if (validDraft(page.generator)) doc.generator = { ...page.generator };
     doc.items = structuredClone(page.items);
+    for (const pin of pagePins(doc)) pin.showRef = false;
     doc.groups = structuredClone(page.groups);
     doc.symbols = structuredClone(page.symbols);
     return doc;
@@ -272,7 +276,7 @@ export function pageOf(doc: CircuitDoc): SymbolPage {
     symbols[id] = drawingOnly(def);
     if (def.variantOf && doc.symbols[def.variantOf]) symbols[def.variantOf] = drawingOnly(doc.symbols[def.variantOf]);
   }
-  return { items: structuredClone(doc.items), groups: structuredClone(doc.groups), symbols: structuredClone(symbols) };
+  return { generator: doc.generator, items: structuredClone(doc.items), groups: structuredClone(doc.groups), symbols: structuredClone(symbols) };
 }
 
 /** Bounds of primitives (strokes not included). */

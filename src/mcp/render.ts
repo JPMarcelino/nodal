@@ -83,8 +83,10 @@ export interface ViewOpts {
   ids?: string[];
   /** World coordinate rulers (agent vision). */
   grid?: boolean;
-  /** Part ref + (x,y) tags, pin labels and ERC markers (agent vision). */
+  /** Part ref + (x,y) tags and pin labels (agent vision). */
   annotate?: boolean;
+  /** Also draw ERC markers with annotate (opt-in: a drawing is quiet even when electrically invalid). */
+  electrical?: boolean;
 }
 
 /** The circuit with the human's markup (and optional agent-vision overlay) drawn on top, framed to show both. */
@@ -110,13 +112,13 @@ export function viewSvg(doc: CircuitDoc, page: string, list: Annotation[], theme
   // the vision overlay needs the exact frame first
   const box = exportSvg(view, base).bounds;
   const visionDoc = ids ? { ...view, items: Object.fromEntries(Object.entries(view.items).filter(([id]) => ids.includes(id))) } : view;
-  const vision = buildVisionOverlay(visionDoc, box, { grid: o.grid, annotate: o.annotate, theme, ercDoc: doc });
+  const vision = buildVisionOverlay(visionDoc, box, { grid: o.grid, annotate: o.annotate, theme, ercDoc: doc, includeErc: !!o.electrical && !!o.annotate });
   const { svg, bounds } = exportSvg(view, { ...base, overlay: `${vision}${marks}` });
   return { svg, box: bounds };
 }
 
-/** What the viewer needs to hover, select and annotate: part boxes, pins and nets, wires, ERC markers. */
-export function viewerMeta(doc: CircuitDoc, page: string) {
+/** What the viewer needs to hover, select and annotate: part boxes, pins and nets, wires, and (opt-in) ERC markers. */
+export function viewerMeta(doc: CircuitDoc, page: string, electrical = false) {
   const view = viewDoc(doc, page);
   const nets = computeNets(doc);
   const pinNet = netIndex(nets);
@@ -144,7 +146,7 @@ export function viewerMeta(doc: CircuitDoc, page: string) {
       wires.push({ id: it.id, net: wNet.get(it.id) ?? null, pts: wirePolyline(view, it).map(xy) });
     }
   }
-  const { active } = ercIssues(doc, nets);
+  const { active } = electrical ? ercIssues(doc, nets) : { active: [] };
   const erc = active.filter((i) => i.at && (!i.items.length || i.items.some((id) => view.items[id]))).map((i) => ({ sev: i.severity, msg: i.message, at: xy(i.at!) }));
-  return { parts, wires, erc };
+  return { parts, wires, erc, ercOn: electrical };
 }

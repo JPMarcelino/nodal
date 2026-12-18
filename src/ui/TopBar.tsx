@@ -362,10 +362,10 @@ export function TopBar() {
   );
 }
 
-/** The keycap under a tool icon: the key itself, not the modifiers (the tooltip has the whole combo). */
+/** A keycap only for a single key. The tooltip shows modified shortcuts in full. */
 const railKey = (id: string) => {
   const k = keysFor(id)[0];
-  return k ? prettyKey(k.split('+').pop() ?? k) : '';
+  return k && !k.includes('+') ? prettyKey(k) : '';
 };
 
 const TOOLS: { tool: Tool; icon: JSX.Element; label: string; cmd: string; alt?: boolean; desc?: string }[] = [
@@ -393,6 +393,9 @@ export function ToolRail() {
   const armed = useStore((s) => s.shapePreset);
   const lastExplain = useExplain((s) => s.lastTool);
   const timelineOpen = useExplain((s) => s.timelineOpen);
+  useStore(s => s.prefs.shortcuts);
+  useStore(s => s.prefs.keymap);
+  useStore(s => s.prefs.keymapCadence);
   const toolLock = useStore((s) => s.prefs.toolLock);
   const lockKey = prettyKey(keysFor('tool.lock')[0] ?? '');
   const locked = useStore(readOnly);
@@ -401,7 +404,7 @@ export function ToolRail() {
     return (
       <div className="tool-rail" onPointerDown={(e) => e.stopPropagation()}>
         {TOOLS.filter((t) => !t.alt && A.VIEW_TOOLS.has(t.tool)).map((t) => (
-          <button key={t.cmd} className={tool === t.tool ? 'tool-btn active' : 'tool-btn'} onClick={() => A.setTool(t.tool)} title={`${t.label} (${prettyKey(keysFor(t.cmd)[0] ?? '')})`}>
+          <button key={t.cmd} className={tool === t.tool ? 'tool-btn active' : 'tool-btn'} onClick={() => A.setTool(t.tool)} title={t.label + shortcutHint(t.cmd)}>
             {t.icon}
             <span className="tool-key">{railKey(t.cmd)}</span>
           </button>
@@ -426,7 +429,7 @@ export function ToolRail() {
           <button
             className={tool === t.tool && !!t.alt === altMove && !placing && !(armed && t.tool === 'rect') ? 'tool-btn active' : 'tool-btn'}
             onClick={() => (t.alt ? A.setAltMove() : A.setTool(t.tool))}
-            title={`${t.label} (${prettyKey(keysFor(t.cmd)[0] ?? '')})`}
+            title={t.label + shortcutHint(t.cmd)}
             data-tip-desc={t.desc}
           >
             {t.icon}

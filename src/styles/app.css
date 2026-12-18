@@ -213,6 +213,8 @@ kbd {
     justify-content: flex-start;
     scrollbar-width: none;
   }
+  .stage .tool-rail > * { flex-shrink: 0; }
+  .stage .tool-rail .tool-btn { flex-shrink: 0; width: 36px; }
   .stage .tool-rail::-webkit-scrollbar {
     display: none;
   }
@@ -7422,24 +7424,16 @@ body.is-presenting .stats-panel {
   color: var(--danger, #f7768e);
 }
 
-/* The symbol editor fills the window like the schematic does. Its bars keep a fixed height
-   (they scroll sideways when they don't fit), and notes float over the drawing, so selecting
-   something never pushes the canvas around. */
 .modal-backdrop:has(> .symbol-editor) {
   padding: 12px;
-  align-items: stretch;
+  align-items: center;
 }
 
 .modal.symbol-editor {
-  width: auto !important;
-  flex: 1;
-  max-width: none;
-  max-height: none;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  padding: 12px 16px 14px;
-  position: relative;
+  max-width: 100%;
+  max-height: calc(100dvh - 24px);
+  padding: 18px 20px 20px;
+  scrollbar-gutter: stable;
 }
 
 .symbol-editor .modal-head {
@@ -8958,7 +8952,7 @@ button.crumb:hover {
   padding: 6px 8px;
   border-radius: 12px;
   background: color-mix(in srgb, var(--panel) 94%, transparent);
-  border: 1px solid color-mix(in srgb, #f7768e 45%, var(--border));
+  border: 1px solid var(--border-strong);
   box-shadow: var(--shadow-sm);
   backdrop-filter: blur(8px);
 }
@@ -8989,13 +8983,14 @@ button.crumb:hover {
   min-width: 0;
 }
 .symbol-bar-kicker {
+  padding-left: 6px;
   font-size: 0.75em;
   text-transform: uppercase;
   letter-spacing: 0.06em;
-  color: #f7768e;
+  color: var(--accent);
 }
 .symbol-bar-name {
-  width: 220px;
+  width: clamp(110px, 11vw, 210px);
   max-width: 30vw;
   padding: 2px 6px;
   font-weight: 600;
@@ -9013,12 +9008,20 @@ button.crumb:hover {
 .symbol-bar-count.warn {
   color: var(--warn);
 }
+.symbol-bar.compact .sb-gen .secondary-btn:first-child .sb-label,
+.symbol-bar.compact .sb-pin-btn .sb-label {
+  display: inline;
+}
 .symbol-bar-error {
+  order: 10;
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
   font-size: 0.85em;
   color: var(--danger, #f7768e);
-  max-width: 340px;
+  max-width: none;
 }
 .symbol-bar-banner {
+  flex-wrap: wrap;
   flex-basis: 100%;
   display: flex;
   align-items: center;
@@ -9056,17 +9059,19 @@ button.crumb:hover {
   display: inline;
 }
 .symbol-bar.compact .symbol-bar-name {
-  width: 140px;
+  width: 112px;
 }
 .symbol-bar.tiny .symbol-bar-name {
   width: 96px;
 }
-.symbol-bar.tiny .symbol-bar-error {
-  order: 10;
-  flex-basis: 100%;
-  max-width: none;
-}
-
+.symbol-bar.compact .symbol-bar-title { flex: 1 1 90px; }
+.symbol-bar.compact .symbol-bar-name { width: 100%; min-width: 62px; }
+.symbol-bar.compact .grow { display: none; }
+.symbol-bar.compact .secondary-btn, .symbol-bar.compact .primary-btn { padding-inline: 9px; }
+.symbol-bar.compact .sb-pin-btn .sb-kbd { display: inline-flex; }
+.symbol-bar .sb-pin-btn.active { color: var(--accent); background: var(--accent-soft); border-color: var(--accent); }
+.symbol-pin-guide text { fill: var(--text-dim); font-family: var(--font-mono, monospace); }
+.symbol-pin-guide.dup text { fill: var(--danger); }
 
 /* canvas guides on the symbol page (Cadence-style: origin crosshair, outline brackets, ghost labels) */
 .symbol-outline-box {
@@ -9220,7 +9225,7 @@ button.crumb:hover {
 .symbol-bar.compact .sb-kbd {
   display: none;
 }
-.symbol-bar.tiny .symbol-bar-prefix span {
+.symbol-bar.tiny .symbol-bar-prefix {
   display: none;
 }
 .symbol-bar.tiny .symbol-bar-prefix .input {
@@ -9232,7 +9237,9 @@ button.crumb:hover {
 .se-quickstart {
   position: absolute;
   z-index: 4;
-  top: calc(var(--symbar, 62px) + clamp(24px, 9vh, 110px));
+  top: calc(var(--symbar, 62px) + 66px);
+  max-height: calc(100% - var(--symbar, 62px) - 90px);
+  overflow: auto;
   left: calc(var(--inset-l, 0px) + (100% - var(--inset-l, 0px) - var(--inset-r, 0px)) / 2);
   transform: translateX(-50%);
   width: min(460px, calc(100% - var(--inset-l, 0px) - var(--inset-r, 0px) - 32px));
@@ -9322,7 +9329,8 @@ button.crumb:hover {
   text-overflow: ellipsis;
 }
 .se-qs-hint {
-  margin: 10px 2px 0;
+  display: block;
+  margin: 10px auto 0;
   font-size: 0.78em;
   color: var(--text-faint);
   text-align: center;
@@ -9332,10 +9340,17 @@ button.crumb:hover {
   font-size: 0.9em;
   padding: 0 5px;
 }
+@media (max-width: 520px), (max-height: 780px) {
+  .se-qs-tile small, .se-qs-tile > svg { display: none; }
+  .se-quickstart { padding: 10px; }
+  .se-qs-tile { padding: 7px; justify-content: center; }
+}
 @media (max-width: 520px) {
-  .se-qs-grid {
-    grid-template-columns: 1fr;
-  }
+  .modal.symbol-editor { padding: 12px; }
+  .symbol-bar.tiny .secondary-btn { padding-inline: 7px; }
+  .symbol-bar.tiny .symbol-bar-name { width: 80px; }
+  .symbol-bar.tiny .primary-btn svg { display: none; }
+
 }
 
 /* a symbol on a schematic grid (right panel, generator) */
@@ -9479,6 +9494,7 @@ button.crumb:hover {
 
 /* live symbol generator: controls on the left, preview on the right */
 .symbol-editor .chip-builder.gen-split {
+  margin-top: 14px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 18px;
@@ -9559,13 +9575,72 @@ button.crumb:hover {
 .gen-pins {
   gap: 8px 12px;
 }
-.gen-pins .field {
-  gap: 4px;
+.gen-side {
+  display: grid;
+  min-width: 0;
+  gap: 5px;
+  font-size: 0.94em;
+  color: var(--text-dim);
 }
+.gen-side small {
+  margin-left: 3px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-faint);
+}
+.gen-side:focus-within span, .gen-help code {
+  color: var(--accent);
+}
+.gen-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 20px;
+}
+.gen-row .link-btn {
+  font-size: 0.9em;
+}
+.gen-table {
+  resize: vertical;
+  min-height: 168px;
+  line-height: 1.6;
+}
+.gen-invalid {
+  min-height: 250px;
+  display: grid;
+  place-items: center;
+  color: var(--text-dim);
+  padding: 30px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.gen-controls input[type=checkbox], .check-panel input {
+  accent-color: var(--accent);
+}
+.gen-block .gen-chip {
+  font-size: 0.88em;
+  padding: 5px 10px;
+}
+.gen-seg button {
+  min-height: 36px;
+}
+.gen-preview .se-schem {
+  height: clamp(255px, 46vh, 425px) !important;
+}
+.gen-options {
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.gen-options .gen-opt, .gen-controls .gen-label {
+  color: var(--text-dim);
+}
+.gen-controls .gen-help {
+  line-height: 1.5;
+}
+
 .gen-pins textarea {
   resize: vertical;
-  min-height: 44px;
-  font-size: 0.86em;
+  min-height: 48px;
+  font-size: 0.94em;
   line-height: 1.45;
 }
 .gen-options {
@@ -9628,7 +9703,6 @@ button.crumb:hover {
   }
   .gen-preview {
     position: static;
-    order: -1;
   }
   .gen-preview .se-schem {
     height: 220px !important;

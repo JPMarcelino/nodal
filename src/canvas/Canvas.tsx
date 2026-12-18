@@ -37,6 +37,7 @@ import { HotSpotMenu } from './HotSpotMenu';
 import { HoverEdit } from '../ui/HoverEdit';
 import { onWayToPopup, popupBox } from './hoverPath';
 import { GroupCrumbs, HintBar, IntroCard, WelcomeScreen } from '../ui/CanvasGuides';
+import { isBoxZoomDrag, zoomViewForBox } from '../model/boxZoom';
 import { marqueeHits } from '../model/marquee';
 import { gestureSlots, hitSlop, useTouchInput } from './touch';
 import { applySolder, solderActionFor } from './solder';
@@ -75,6 +76,7 @@ type Handle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w' | 'p1' | 'p2';
 type Gesture =
   /** `resume`: a click-by-click wire, polygon or path, or an armed / carried move, set aside for the pan and picked up again after it. */
   | { kind: 'pan'; client: Point; resume?: Gesture | null }
+  | { kind: 'boxZoom'; pointerId: number; start: Point; cur: Point; moved: boolean }
   | { kind: 'marquee'; start: Point; cur: Point; additive: boolean; keep?: boolean }
   /**
    * `pick`: selected by a click without a drag: the item pressed when it was already
@@ -248,6 +250,7 @@ export function Canvas() {
   const quickHold = useRef(false);
   /** A mouse button went down on the canvas and its release hasn't arrived yet. */
   const mousePressed = useRef(false);
+  const suppressRightMenu = useRef(false);
   const quickTimers = useRef<{ hide?: number; show?: number }>({});
   /** Where (on screen) the pointer last was on the card's object: the way to the card starts there. */
   const quickFrom = useRef<Point | null>(null);
@@ -422,11 +425,16 @@ export function Canvas() {
 
   /* ------------------------- coordinates ------------------------- */
 
-  const toWorldPt = useCallback((clientX: number, clientY: number): Point => {
+  const toCanvasPt = useCallback((clientX: number, clientY: number): Point => {
     const r = wrapRef.current!.getBoundingClientRect();
-    const v = S().view;
-    return { x: (clientX - r.left - v.x) / v.zoom, y: (clientY - r.top - v.y) / v.zoom };
+    return { x: clientX - r.left, y: clientY - r.top };
   }, []);
+
+  const toWorldPt = useCallback((clientX: number, clientY: number): Point => {
+    const p = toCanvasPt(clientX, clientY);
+    const v = S().view;
+    return { x: (p.x - v.x) / v.zoom, y: (p.y - v.y) / v.zoom };
+  }, [toCanvasPt]);
 
   // Insert equation (Alt+=): a new text under the pointer (or mid-view), opened in the math zone
   useEffect(() => {
@@ -458,12 +466,15 @@ export function Canvas() {
   useEffect(() => {
     const el = wrapRef.current!;
     let last = el.getBoundingClientRect();
+    let viewport = [window.innerWidth, window.innerHeight];
     const ro = new ResizeObserver(() => {
       const r = el.getBoundingClientRect();
       // a side panel opening or closing moves the canvas's edge: shift the camera by as much,
       // so the drawing stays where it was on screen instead of jumping sideways with the edge
-      const dx = last.left - r.left;
-      const dy = last.top - r.top;
+      const resized = viewport[0] !== window.innerWidth || viewport[1] !== window.innerHeight;
+      viewport = [window.innerWidth, window.innerHeight];
+      const dx = resized ? (r.width - last.width) / 2 : last.left - r.left;
+      const dy = resized ? (r.height - last.height) / 2 : last.top - r.top;
       last = r;
       const v = S().view;
       set(dx || dy ? { canvasSize: { w: r.width, h: r.height }, view: { ...v, x: v.x + dx, y: v.y + dy } } : { canvasSize: { w: r.width, h: r.height } });
@@ -1385,7 +1396,17 @@ export function Canvas() {
     const client = { x: e.clientX, y: e.clientY };
     set({ contextMenu: null });
     closeHotMenu();
-    if (e.button === 2) return;
+    suppressRightMenu.current = false;
+    if (e.button === 2) {
+      const state = S();
+      if (e.pointerType === 'mouse' && state.prefs.shortcuts === 'cadence' && !gRef.current && !state.placing && !state.exportArea) {
+        const start = toCanvasPt(e.clientX, e.clientY);
+        // contextmenu can arrive on press or on release, depending on the browser.
+        suppressRightMenu.current = true;
+        setGesture({ kind: 'boxZoom', pointerId: e.pointerId, start, cur: start, moved: false });
+      }
+      return;
+    }
     const v = S().view;
     if (e.button === 1 || spaceDown || tool === 'pan') {
       // panning mid-way through a click-by-click drawing or a carried move sets it aside until the pan ends;
@@ -1890,6 +1911,18 @@ export function Canvas() {
   };
 
   const onPointerMove = (e: React.PointerEvent) => {
+    const zoom = gRef.current;
+    if (zoom?.kind === 'boxZoom') {
+      if (zoom.pointerId !== e.pointerId) return;
+      if (!(e.buttons & 2)) {
+        mousePressed.current = false;
+        abortGesture();
+        return;
+      }
+      const cur = toCanvasPt(e.clientX, e.clientY);
+      setGesture({ ...zoom, cur, moved: zoom.moved || isBoxZoomDrag(zoom.start, cur) });
+      return;
+    }
     // the button was let go where the canvas couldn't hear it (another window took focus mid-drag,
     // a system dialog): finish the press as that release would have, rather than leave the drag
     // stuck to a pointer with no button down
@@ -2308,6 +2341,18 @@ export function Canvas() {
     if (!g) return;
     const w = toWorldPt(e.clientX, e.clientY);
     switch (g.kind) {
+      case 'boxZoom': {
+        if (e.pointerId !== g.pointerId || e.button !== 2) return;
+        const end = toCanvasPt(e.clientX, e.clientY);
+        setGesture(null);
+        if (isBoxZoomDrag(g.start, end)) {
+          const { view, canvasSize } = S();
+          set({ view: zoomViewForBox(view, canvasSize, g.start, end) });
+        } else if (!g.moved) {
+          openCanvasMenu(e.clientX, e.clientY);
+        }
+        break;
+      }
       case 'pan':
         setGesture(g.resume ?? null);
         break;
@@ -2492,6 +2537,7 @@ export function Canvas() {
 
   const onContextMenu = (e: React.MouseEvent) => {
     e.preventDefault();
+    if (e.button === 2 && suppressRightMenu.current) return;
     if (S().exportArea) {
       set({ exportArea: null });
       return;
@@ -2522,7 +2568,11 @@ export function Canvas() {
       else set({ placing: null });
       return;
     }
-    const w = toWorldPt(e.clientX, e.clientY);
+    openCanvasMenu(e.clientX, e.clientY);
+  };
+
+  const openCanvasMenu = (clientX: number, clientY: number) => {
+    const w = toWorldPt(clientX, clientY);
     const hit = hitItem(w);
     if (hit && !selSet.has(hit)) select([hit]);
     let target = hit;
@@ -2533,7 +2583,7 @@ export function Canvas() {
       if (inBox && pointInRect(w, inBox, 4 / S().view.zoom)) target = sel[0];
       else set({ selection: [] });
     }
-    set({ contextMenu: { x: e.clientX, y: e.clientY, world: w, target } });
+    set({ contextMenu: { x: clientX, y: clientY, world: w, target } });
   };
 
   const onDrop = (e: React.DragEvent) => {
@@ -2685,10 +2735,11 @@ export function Canvas() {
   const scopeBounds = scope ? groupBounds(doc, scope) : null;
   const quickItem = quickId ? doc.items[quickId] : null;
   const quickBounds = quickItem ? itemBounds(doc, quickItem) : null;
-  const showErc = useStore((s) => s.leftPanel && s.leftTab === 'check');
+  const showErc = useStore((s) => s.ercMarkers && !s.symbolSession && s.leftPanel && s.leftTab === 'check');
+  const errorsOnly = useStore(s => s.ercErrorsOnly);
   const ercAll = useErcIssues(showErc);
   // markers only for findings about this page's items
-  const ercIssues = useMemo(() => ercAll.filter((i) => !i.items.length || i.items.some((id) => doc.items[id])), [ercAll, doc]);
+  const ercIssues = useMemo(() => ercAll.filter((i) => (!errorsOnly || i.severity === 'error') && (!i.items.length || i.items.some((id) => doc.items[id]))), [ercAll, doc, errorsOnly]);
 
   return (
     <div
@@ -2700,6 +2751,13 @@ export function Canvas() {
       onMouseDown={(e) => e.button === 1 && e.preventDefault()}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
+      onLostPointerCapture={(e) => {
+        const zoom = gRef.current;
+        if (zoom?.kind === 'boxZoom' && zoom.pointerId === e.pointerId) {
+          mousePressed.current = false;
+          abortGesture();
+        }
+      }}
       onPointerCancel={() => {
         mousePressed.current = false;
         abortGesture();
@@ -3050,6 +3108,10 @@ export function Canvas() {
             const r = rectFromPoints(g.start, g.cur);
             const crossing = g.cur.x < g.start.x;
             return <rect x={r.x} y={r.y} width={r.w} height={r.h} className={crossing ? 'marquee crossing' : 'marquee'} strokeWidth={1 / z} strokeDasharray={crossing ? `${4 / z} ${3 / z}` : undefined} />;
+          })()}
+          {g?.kind === 'boxZoom' && isBoxZoomDrag(g.start, g.cur) && (() => {
+            const r = rectFromPoints(g.start, g.cur);
+            return <rect x={(r.x - view.x) / z} y={(r.y - view.y) / z} width={r.w / z} height={r.h / z} className="marquee crossing" strokeWidth={1.5 / z} strokeDasharray={`${5 / z} ${4 / z}`} />;
           })()}
           {g?.kind === 'exportArea' && (() => {
             const r = rectFromPoints(g.start, g.cur);

@@ -1,5 +1,5 @@
 import { current } from 'immer';
-import { PIN_SYMBOL } from '../model/symbols';
+import { PIN_SYMBOL, makePin, pagePins } from '../model/symbolPage';
 import { docBounds, groupChain, itemBounds, makeComponent, makeShape, topGroup } from '../model/doc';
 import { pulseAt } from '../canvas/pulses';
 import { inkAverageWidth, inkPoints, packInk, recognizeShape, shapePoints } from '../model/ink';
@@ -190,6 +190,10 @@ export function toggleToolLock() {
 
 export function placeComponent(symbol: string, x: number, y: number, rot: 0 | 90 | 180 | 270 = 0, flipX = false) {
   const { scope, userLibrary } = S();
+  if (symbol === PIN_SYMBOL && pagePins(vdoc()).some(pin => Math.hypot(pin.x - x, pin.y - y) < 0.5)) {
+    toast('A pin is already here');
+    return '';
+  }
   let id = '';
   const ok = mutate((d) => {
     // copy user symbols into the document so files are self-contained
@@ -201,7 +205,7 @@ export function placeComponent(symbol: string, x: number, y: number, rot: 0 | 90
     }
     // a KiCad part brings its drawing and all its units along
     adoptKicadSymbol(d as CircuitDoc, symbol);
-    const c = makeComponent(d as CircuitDoc, symbol, x, y, rot, flipX);
+    const c = symbol === PIN_SYMBOL ? makePin(d as CircuitDoc, { x, y }) : makeComponent(d as CircuitDoc, symbol, x, y, rot, flipX);
     c.group = scope;
     d.items[c.id] = c;
     id = c.id;
@@ -844,12 +848,14 @@ function fitTarget(ids?: string[]): View {
   const whole = !ids || !ids.length;
   const b = whole ? unionRects([docBounds(doc), sheetRect(doc.settings)].filter((r): r is Rect => !!r)) : docBounds(doc, ids);
   if (!b) return { x: canvasSize.w / 2, y: canvasSize.h / 2, zoom: 1 };
-  const pad = 60;
-  const zoom = Math.min(3, Math.max(0.1, Math.min((canvasSize.w - pad * 2) / Math.max(b.w, 1), (canvasSize.h - pad * 2) / Math.max(b.h, 1))));
+  // The symbol bar and tool rail occupy the top of the canvas.
+  const top = S().symbolSession ? Math.min(125, canvasSize.h * 0.25) : 0;
+  const pad = S().symbolSession ? Math.min(70, canvasSize.w * 0.16, canvasSize.h * 0.12) : 60;
+  const zoom = Math.min(3, Math.max(0.1, Math.min((canvasSize.w - pad * 2) / Math.max(b.w, 1), (canvasSize.h - top - pad * 2) / Math.max(b.h, 1))));
   return {
     zoom,
     x: canvasSize.w / 2 - (b.x + b.w / 2) * zoom,
-    y: canvasSize.h / 2 - (b.y + b.h / 2) * zoom,
+    y: (canvasSize.h + top) / 2 - (b.y + b.h / 2) * zoom,
   };
 }
 

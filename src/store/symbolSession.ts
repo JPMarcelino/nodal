@@ -1,3 +1,4 @@
+import { fitView } from './actions';
 import { current } from 'immer';
 import { calloutAnchor } from '../model/callout';
 import { detachConnector, isConnector } from '../model/connectors';
@@ -5,11 +6,11 @@ import { groupChain, uid } from '../model/doc';
 import { cleanup, followParts } from '../model/ops';
 import { replaceWithInstance } from '../model/fromSelection';
 import { getSymbol } from '../model/registry';
-import { PIN_SYMBOL, pageOf, pageToSymbol, storedPage, symbolDoc, type SymbolPage } from '../model/symbolPage';
+import { PIN_SYMBOL, pagePins, pageOf, pageToSymbol, storedPage, symbolDoc, type SymbolPage } from '../model/symbolPage';
 import { compileSource, primsToDsl, sourceOf, type SymbolSource } from '../model/symbols/dsl';
 import { portPosition, wirePolyline } from '../model/wires';
 import type { CircuitDoc, Item, SymbolDef, VariantRef } from '../model/types';
-import { S, symbolDraftHook, deleteUserSymbol, inGesture, mutate, readOnly, readOnlyNotice, saveUserSymbol, set, toast, type SymbolSession } from './store';
+import { S, symbolDraftHook, deleteUserSymbol, endGesture, inGesture, mergeUserSymbols, mutate, readOnly, readOnlyNotice, saveUserSymbol, set, toast, type SymbolSession } from './store';
 
 /*
  * The symbol editor works on the canvas itself: the open circuit is set aside
@@ -18,8 +19,14 @@ import { S, symbolDraftHook, deleteUserSymbol, inGesture, mutate, readOnly, read
  * symbol and brings the circuit back; Cancel just brings the circuit back.
  */
 
-/** Unsaved work on a symbol page, kept so a reload (or a crash) loses nothing. */
+/**
+ * Unsaved work on a symbol page, kept so a reload (or a crash) loses nothing.
+ * One draft per symbol (`DRAFT_KEY:<symbol id>`, '' = a new symbol), so opening or
+ * closing one symbol never touches another's. A draft kept by an older version sits
+ * in the bare `DRAFT_KEY` slot and is still read (and replaced on the next write).
+ */
 const DRAFT_KEY = 'nodal.symbolPageDraft';
+const draftSlot = (key: string) => `${DRAFT_KEY}:${encodeURIComponent(key)}`;
 export interface SymbolDraft {
   /** Symbol being edited, or '' for a new one. */
   key: string;
@@ -28,27 +35,98 @@ export interface SymbolDraft {
   page: SymbolPage;
 }
 
-export function readSymbolDraft(): SymbolDraft | null {
+function parseDraft(raw: string | null): SymbolDraft | null {
   try {
-    const d = JSON.parse(localStorage.getItem(DRAFT_KEY) ?? 'null') as SymbolDraft | null;
-    return d && typeof d === 'object' && d.page?.items ? d : null;
+    const d = JSON.parse(raw ?? 'null') as SymbolDraft | null;
+    if (!d || typeof d !== 'object' || typeof d.meta !== 'object' || !d.meta || typeof d.page !== 'object' || !d.page?.items) return null;
+    return { ...d, key: typeof d.key === 'string' ? d.key : '' };
   } catch {
     return null;
   }
 }
-export const clearSymbolDraft = () => localStorage.removeItem(DRAFT_KEY);
+
+const readSlot = (slot: string): SymbolDraft | null => {
+  try {
+    return parseDraft(localStorage.getItem(slot));
+  } catch {
+    return null;
+  }
+};
+
+/** Every draft kept, newest first. */
+function allDrafts(): SymbolDraft[] {
+  const out: SymbolDraft[] = [];
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const slot = localStorage.key(i);
+      if (slot === DRAFT_KEY || slot?.startsWith(`${DRAFT_KEY}:`)) {
+        const d = readSlot(slot);
+        if (d) out.push(d);
+      }
+    }
+  } catch {
+    /* storage unavailable */
+  }
+  return out.sort((x, y) => (y.t || 0) - (x.t || 0));
+}
+
+/** The kept draft of symbol `key` ('' = a new symbol); with no key, the most recent one. */
+export function readSymbolDraft(key?: string): SymbolDraft | null {
+  if (key === undefined) return allDrafts()[0] ?? null;
+  const own = readSlot(draftSlot(key));
+  const old = readSlot(DRAFT_KEY);
+  const legacy = old && old.key === key ? old : null;
+  return own && legacy ? (legacy.t > own.t ? legacy : own) : own ?? legacy;
+}
+
+const removeSlot = (slot: string) => {
+  try {
+    localStorage.removeItem(slot);
+  } catch {
+    /* storage unavailable: nothing to remove */
+  }
+};
+
+/** Forgets the draft of symbol `key`; with no key, every draft. */
+export function clearSymbolDraft(key?: string) {
+  if (key === undefined) {
+    try {
+      const slots: string[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const slot = localStorage.key(i);
+        if (slot === DRAFT_KEY || slot?.startsWith(`${DRAFT_KEY}:`)) slots.push(slot);
+      }
+      slots.forEach(removeSlot);
+    } catch {
+      removeSlot(DRAFT_KEY);
+    }
+    return;
+  }
+  removeSlot(draftSlot(key));
+  if (readSlot(DRAFT_KEY)?.key === key) removeSlot(DRAFT_KEY);
+}
 
 let draftTimer: ReturnType<typeof setTimeout> | undefined;
 
 function writeSymbolDraft() {
   draftTimer = undefined;
   const s = S().symbolSession;
-  if (!s || !pageChanged() || s.seedIds) return;
-  try {
-    localStorage.setItem(DRAFT_KEY, JSON.stringify({ key: s.editing ?? '', t: Date.now(), meta: s.meta, page: pageOf(S().doc) } satisfies SymbolDraft));
-  } catch {
-    /* storage full: nothing to do */
+  // a "from selection" page isn't the symbol it will become: it keeps no draft
+  if (!s || s.seedIds || s.draft) return;
+  const key = s.editing ?? '';
+  // edits undone back to clean: the draft kept for them is stale now
+  if (!pageChanged()) {
+    clearSymbolDraft(key);
+    return;
   }
+  try {
+    localStorage.setItem(draftSlot(key), JSON.stringify({ key, t: Date.now(), meta: s.meta, page: pageOf(S().doc) } satisfies SymbolDraft));
+  } catch {
+    /* storage full or unavailable: the draft just isn't kept */
+    return;
+  }
+  // the older bare slot for this symbol is superseded
+  if (readSlot(DRAFT_KEY)?.key === key) removeSlot(DRAFT_KEY);
 }
 
 /** Keeps the page's unsaved work (debounced). */
@@ -66,6 +144,13 @@ if (typeof window !== 'undefined')
   });
 
 symbolDraftHook.run = scheduleSymbolDraft;
+
+function frameSymbolPage() {
+  const page = S().doc;
+  setTimeout(() => {
+    if (S().symbolSession && S().doc === page) fitView();
+  }, 0);
+}
 
 const blankMeta = (): SymbolSource => ({
   id: '',
@@ -136,17 +221,18 @@ export function openSymbolEditor(opts: OpenSymbolOptions = {}): boolean {
   delete meta.page;
   doc.settings = { ...doc.settings, grid: S().doc.settings.grid, snap: true, titleBlock: false };
   doc.name = meta.name;
-  const draft = opts.fromSelection?.length ? null : readSymbolDraft();
+  const draft = opts.fromSelection?.length ? null : readSymbolDraft(editing ?? '');
   const session: SymbolSession = {
     editing,
     meta,
     seedIds: opts.fromSelection?.length ? [...opts.fromSelection] : null,
     customising: !!original && !original.custom && !original.variantOf,
     metaDirty: false,
-    draft: draft && draft.key === (editing ?? '') ? draft : null,
+    draft,
     stash: { doc: s.doc, page: s.page, past: s.past, future: s.future, dirty: s.dirty, filePath: s.filePath, view: s.view, selection: s.selection, scope: s.scope },
   };
   set({
+    ...(s.leftTab === 'check' ? { leftTab: 'library' as const } : {}),
     symbolSession: session,
     doc,
     page: undefined,
@@ -162,10 +248,10 @@ export function openSymbolEditor(opts: OpenSymbolOptions = {}): boolean {
     dialog: null,
     editingSymbol: null,
     symbolSeed: null,
-    rightPanel: true,
+    rightPanel: typeof window === 'undefined' || !(window.innerWidth < 680),
   });
   // frame the symbol once the canvas has the new page
-  setTimeout(() => void import('./actions').then((A) => A.fitView()), 0);
+  frameSymbolPage();
   return true;
 }
 
@@ -244,14 +330,15 @@ export function restoreSymbolDraft() {
   const doc = symbolDoc(d.meta.name, [], [], d.page);
   doc.settings = S().doc.settings;
   set({ symbolSession: { ...s, meta: { ...d.meta }, metaDirty: true, draft: null }, past: [...S().past, S().doc], future: [], doc, selection: [] });
-  setTimeout(() => void import('./actions').then((A) => A.fitView()), 0);
+  frameSymbolPage();
 }
 
 export function dismissSymbolDraft() {
   const s = S().symbolSession;
   if (!s) return;
-  clearSymbolDraft();
+  clearSymbolDraft(s.editing ?? '');
   set({ symbolSession: { ...s, draft: null } });
+  if (pageChanged()) scheduleSymbolDraft();
 }
 
 /** Leaves the symbol page without saving; the circuit comes back as it was. */
@@ -259,7 +346,11 @@ export function closeSymbolEditor() {
   const s = S().symbolSession;
   if (!s) return;
   clearTimeout(draftTimer);
-  clearSymbolDraft();
+  draftTimer = undefined;
+  // a "from selection" page keeps no draft of its own, so it must not drop the new symbol's
+  if (!s.seedIds) clearSymbolDraft(s.editing ?? '');
+  // A floating copy may still hold a symbol-page snapshot. Cancel it before restoring the circuit.
+  if (inGesture()) endGesture(false);
   const st = s.stash;
   set({
     symbolSession: null,
@@ -280,6 +371,15 @@ export function closeSymbolEditor() {
   });
 }
 
+export function symbolProblem(doc = S().doc): string | null {
+  try {
+    const built = pageToSymbol(doc);
+    return built && (built.prims.length || built.ports.length) ? null : 'Draw a shape or add a pin to save';
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24) || 'symbol';
 
 /**
@@ -293,6 +393,8 @@ export function saveSymbolEditor(asNew = false): string | null {
     readOnlyNotice();
     return 'The circuit can’t be changed right now';
   }
+  if (s.draft) return 'Restore or discard the recovered draft before saving';
+  if (inGesture()) return 'Finish placing or moving the selection before saving';
   let built;
   try {
     built = pageToSymbol(S().doc);
@@ -347,13 +449,16 @@ export function saveSymbolEditor(asNew = false): string | null {
     return (e as Error).message || 'This symbol can’t be saved';
   }
 
-  // back to the circuit first: the saves below are edits of it (one undo step each)
+  // Persist the whole family atomically before dropping the draft or changing the circuit.
+  try {
+    mergeUserSymbols(variant ? { [def.id]: def, [variant.mergedBase.id]: variant.mergedBase } : { [def.id]: def });
+  } catch {
+    return 'Couldn’t save to this device. Check available storage and browser permissions. Your drawing is still open.';
+  }
   closeSymbolEditor();
 
   if (variant) {
     const { def: vdef, mergedBase, variantName } = variant;
-    saveUserSymbol(vdef);
-    saveUserSymbol(mergedBase);
     mutate((d) => {
       const before = current(d) as CircuitDoc;
       const had = !!d.symbols[vdef.id];
@@ -366,7 +471,6 @@ export function saveSymbolEditor(asNew = false): string | null {
   }
 
   const id = def.id;
-  saveUserSymbol(def);
   // made from a selection: one undoable step swaps those items for the new symbol, where they were
   if (seedIds) {
     let placed = '';
@@ -439,20 +543,27 @@ export function removeSymbolType(baseId: string, vid: string) {
 export { PIN_SYMBOL };
 
 /** Replaces everything on the symbol page with a drawing and its pins (chip builder, SVG import, code). One undo step. */
-export function replaceSymbolPage(prims: import('../model/types').Prim[], ports: import('../model/types').PortDef[]) {
+export function replaceSymbolPage(prims: import('../model/types').Prim[], ports: import('../model/types').PortDef[], generator?: CircuitDoc['generator'], pinLabels?: number[]) {
   if (!S().symbolSession) return;
   mutate(
     (d) => {
       for (const id of Object.keys(d.items)) delete d.items[id];
       d.groups = {};
+      d.generator = generator;
       const fresh = symbolDoc('', prims, ports);
+      // Generated primitives convert one-to-one into shapes. Keep a link to the
+      // name text so a pin rename leaves the number and title alone.
+      if (pinLabels) {
+        const shapes = Object.values(fresh.items);
+        pagePins(fresh).forEach((pin, i) => { pin.pinLabelId = shapes[pinLabels[i]]?.id; });
+      }
       // ids are fresh: copy them over as they are
       for (const [id, it] of Object.entries(fresh.items)) d.items[id] = it;
     },
     [],
     { allPages: true },
   );
-  setTimeout(() => void import('./actions').then((A) => A.fitView()), 0);
+  frameSymbolPage();
 }
 
 /** The page as symbol code (drawing and pin list), for the Code tab. */

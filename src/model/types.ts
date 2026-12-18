@@ -121,6 +121,8 @@ interface ItemBase {
 }
 
 export interface ComponentItem extends ItemBase {
+  /** Text shape for this generated pin on an editable symbol page. */
+  pinLabelId?: string;
   type: 'component';
   symbol: string;
   x: number;
@@ -401,6 +403,8 @@ export interface SheetSettings {
 }
 
 export interface CircuitDoc {
+  /** Last generator settings on an editable symbol page. */
+  generator?: import('./symbols/generator').GeneratorDraft;
   format: 'nodal';
   version: 1;
   /** Stable identity across saves, used to key local version history. */

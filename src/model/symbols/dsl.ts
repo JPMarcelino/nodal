@@ -32,6 +32,17 @@ function commands(src: string): string[] {
   return out;
 }
 
+/** A plain decimal number, optionally signed, with an optional exponent (what toFixed and hand-typing produce). */
+const NUM = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
+
+/** Parses one number token; rejects anything that is not a finite decimal (NaN, Infinity, 0x…, 1.2.3). */
+function num(tok: string, line: string): number {
+  if (!NUM.test(tok)) throw new Error(`Bad number "${tok}" in "${line}"`);
+  const v = Number(tok);
+  if (!Number.isFinite(v)) throw new Error(`Non-finite number "${tok}" in "${line}"`);
+  return v;
+}
+
 const escapeText = (t: string) => t.replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/[\r\n]+/g, ' ');
 const unescapeText = (t: string) => t.replace(/\\([\\;])/g, '$1');
 
@@ -89,44 +100,52 @@ export function parseDraw(src: string): Prim[] {
       continue;
     }
     if (op === 'T') {
-      const tm = /^(-?[\d.]+)\s+(-?[\d.]+)\s+([\d.]+)\s+([sme])\s+(.*)$/.exec(rest);
+      const tm = /^(\S+)\s+(\S+)\s+(\S+)\s+([sme])\s+(.*)$/.exec(rest);
       if (!tm) throw new Error(`Bad text "${line}"`);
+      const size = num(tm[3], line);
+      if (size <= 0) throw new Error(`Text size must be positive in "${line}"`);
       const anchor = tm[4] === 's' ? 'start' : tm[4] === 'e' ? 'end' : 'middle';
-      prims.push({ t: 'text', x: +tm[1], y: +tm[2], size: +tm[3], anchor, text: unescapeText(tm[5]) });
+      prims.push({ t: 'text', x: num(tm[1], line), y: num(tm[2], line), size, anchor, text: unescapeText(tm[5]) });
       continue;
     }
-    const n = rest.split(/[\s,]+/).filter(Boolean).map(Number);
-    if (n.some((v) => Number.isNaN(v))) throw new Error(`Bad number in "${line}"`);
+    const n = rest.split(/[\s,]+/).filter(Boolean).map((tok) => num(tok, line));
     switch (op) {
       case 'W':
+        exact(n, 1, line);
+        nonNegative(n, line);
         w = n[0];
         break;
       case 'L':
-        need(n, 4, line);
+        points(n, 2, line);
         prims.push({ t: 'line', pts: n, w });
         break;
       case 'D':
-        need(n, 4, line);
+        points(n, 2, line);
         prims.push({ t: 'line', pts: n, w, dash: true });
         break;
       case 'G':
-        need(n, 6, line);
+        points(n, 3, line);
         prims.push({ t: 'poly', pts: n, fill, w });
         break;
       case 'R':
-        need(n, 4, line);
+        if (n.length !== 4 && n.length !== 5) throw new Error(`"${line}" needs 4 or 5 numbers`);
+        nonNegative(n.slice(2, 4), line);
+        if (n[4] !== undefined) nonNegative([n[4]], line);
         prims.push({ t: 'rect', x: n[0], y: n[1], w: n[2], h: n[3], rx: n[4], fill, sw: w });
         break;
       case 'C':
-        need(n, 3, line);
+        exact(n, 3, line);
+        nonNegative([n[2]], line);
         prims.push({ t: 'circle', cx: n[0], cy: n[1], r: n[2], fill, w });
         break;
       case 'E':
-        need(n, 4, line);
+        exact(n, 4, line);
+        nonNegative(n.slice(2, 4), line);
         prims.push({ t: 'ellipse', cx: n[0], cy: n[1], rx: n[2], ry: n[3], fill, w });
         break;
       case 'A':
-        need(n, 5, line);
+        exact(n, 5, line);
+        nonNegative([n[2]], line);
         prims.push({ t: 'arc', cx: n[0], cy: n[1], r: n[2], a1: n[3], a2: n[4], w });
         break;
       default:
@@ -136,17 +155,31 @@ export function parseDraw(src: string): Prim[] {
   return out;
 }
 
-function need(n: number[], count: number, line: string) {
-  if (n.length < count) throw new Error(`"${line}" needs at least ${count} numbers`);
+/** Exactly `count` numbers: extra or missing values are a malformed command, not something to ignore. */
+function exact(n: number[], count: number, line: string) {
+  if (n.length !== count) throw new Error(`"${line}" needs exactly ${count} numbers, got ${n.length}`);
+}
+
+/** A point list of x y pairs, at least `minPoints` points long. */
+function points(n: number[], minPoints: number, line: string) {
+  if (n.length % 2 !== 0) throw new Error(`"${line}" has an odd number of coordinates (x y pairs needed)`);
+  if (n.length < minPoints * 2) throw new Error(`"${line}" needs at least ${minPoints} points`);
+}
+
+function nonNegative(n: number[], line: string) {
+  if (n.some((v) => v < 0)) throw new Error(`Negative size or radius in "${line}"`);
 }
 
 export function parsePorts(src: string, w: number, h: number): PortDef[] {
   const ports: PortDef[] = [];
+  const seen = new Set<string>();
   for (const tok of src.trim().split(/\s+/).filter(Boolean)) {
-    const m = /^(.+):(-?[\d.]+),(-?[\d.]+)$/.exec(tok);
+    const m = /^(.+):([^,]+),([^,]+)$/.exec(tok);
     if (!m) throw new Error(`Bad port "${tok}" (expected name:x,y)`);
-    const x = +m[2];
-    const y = +m[3];
+    if (seen.has(m[1])) throw new Error(`Duplicate port id "${m[1]}"`);
+    seen.add(m[1]);
+    const x = num(m[2], tok);
+    const y = num(m[3], tok);
     ports.push({ id: m[1], name: m[1].replace(/_/g, ' '), x, y, side: inferSide(x, y, w, h) });
   }
   return ports;
@@ -209,6 +242,9 @@ export function types(base: SymbolDef, ...variants: SymbolDef[]): SymbolDef[] {
 }
 
 export function sym(id: string, name: string, category: string, s: SymbolSpec): SymbolDef {
+  if (!(Number.isFinite(s.w) && s.w > 0 && Number.isFinite(s.h) && s.h > 0)) {
+    throw new Error(`Symbol "${id}" needs a positive finite width and height (got ${s.w} × ${s.h})`);
+  }
   return {
     id,
     name,

@@ -1072,7 +1072,12 @@ export const METHODS: Record<string, Handler> = {
     const box = exportSvg(dr.doc, opts).bounds;
     const shown = dr.ids ? selectionDoc(dr.doc, dr.ids) : dr.clip ? clipAreaDoc(dr.doc, dr.clip) : dr.doc;
     // rule-check marks come from the whole circuit: a crop must not invent unconnected pins at its edge
-    const overlay = p.grid || p.annotate ? buildVisionOverlay(shown, box, { grid: !!p.grid, annotate: !!p.annotate, theme: opts.theme, ercDoc: ctx.tx.doc }) : undefined;
+    const includeErc = p.includeErc === true;
+    const overlay = p.grid || p.annotate || includeErc
+      ? buildVisionOverlay(shown, box, {
+          grid: !!p.grid, annotate: !!p.annotate, includeErc, theme: opts.theme, ercDoc: ctx.tx.doc,
+        })
+      : undefined;
     const max = Math.min(4096, Math.max(200, Number(p.maxSize) || 1600));
     const scale = Math.min(3, max / Math.max(box.w, box.h, 1));
     // Show a brief viewfinder scan pulse on the canvas so the user sees what the agent just looked at
@@ -1823,7 +1828,7 @@ export const METHODS: Record<string, Handler> = {
         throw new AgentError(err.code ?? 'error', `calls[${i}] ${method}: ${err.message}`);
       }
     }
-    if (!p.includeHealth) return { results };
+    if (p.includeHealth !== true) return { results };
     return { results, health: health(ctx.tx.doc) };
   },
 };

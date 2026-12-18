@@ -26,6 +26,7 @@ export function niceStep(span: number, baseGrid: number): number {
 export interface VisionOpts {
   grid?: boolean;
   annotate?: boolean;
+  includeErc?: boolean;
   theme: 'light' | 'dark';
   /**
    * The document the rules check runs on. Pass the whole document when `doc`
@@ -112,6 +113,11 @@ export function buildVisionOverlay(doc: CircuitDoc, box: Rect, opts: VisionOpts)
         );
       }
     }
+    parts.push(`<g class="agent-vision-annotate">${items.join('')}</g>`);
+  }
+
+  if (opts.includeErc) {
+    const items: string[] = [];
     // ERC markers, from the whole document (a crop alone would show false "unconnected" errors)
     const ercDoc = opts.ercDoc ?? doc;
     const { active } = splitIgnored(runErc(ercDoc), ercDoc.settings.ercIgnored);
@@ -127,7 +133,7 @@ export function buildVisionOverlay(doc: CircuitDoc, box: Rect, opts: VisionOpts)
           `<circle cx="${r1(iss.at.x)}" cy="${r1(iss.at.y)}" r="2" fill="${col}"/>`,
       );
     }
-    parts.push(`<g class="agent-vision-annotate">${items.join('')}</g>`);
+    if (items.length) parts.push(`<g class="agent-vision-erc">${items.join('')}</g>`);
   }
 
   return parts.join('');

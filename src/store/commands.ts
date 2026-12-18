@@ -15,7 +15,7 @@ import { docPages, pageIndex } from '../model/pages';
 import { canvasActions } from './canvasActions';
 import { copyStyle, pasteStyle } from '../ui/StyleSection';
 import { setFolds } from '../ui/controls';
-import { PIN_SYMBOL, openSymbolEditor, saveSymbolEditor } from './symbolSession';
+import { PIN_SYMBOL, openSymbolEditor, saveSymbolEditor, symbolProblem } from './symbolSession';
 import { setAgentLink } from '../agent/link';
 import { A as agentState } from '../agent/state';
 
@@ -103,7 +103,7 @@ export const COMMANDS: Command[] = [
   // Tools
   { id: 'tool.select', label: 'Move / select tool (wires stay connected)', category: 'Tools', keys: ['M'], run: () => A.setTool('select') },
   { id: 'tool.altMove', label: 'Alt move (only the selection moves; wires to it are left behind)', category: 'Tools', keys: ['Shift+M'], run: () => A.setAltMove() },
-  { id: 'tool.node', label: 'Edit points tool (drag wire bends & ends, shape nodes & handles)', category: 'Tools', keys: ['E'], run: () => A.setTool('node') },
+  { id: 'tool.node', label: 'Edit points tool (drag wire bends & ends, shape nodes & handles)', category: 'Tools', keys: ['E'], cadence: ['Alt+E'], run: () => A.setTool('node') },
   { id: 'tool.solder', label: 'Solder tool (click crossings / pins to solder, junctions to unsolder)', category: 'Tools', keys: ['S'], run: () => A.setTool('solder') },
   { id: 'tool.wire', label: 'Wire tool', category: 'Tools', keys: ['W'], cadence: ['W'], run: () => A.setTool('wire') },
   { id: 'tool.rect', label: 'Rectangle (outline)', category: 'Tools', keys: ['B'], run: () => A.setTool('rect') },
@@ -111,7 +111,7 @@ export const COMMANDS: Command[] = [
   { id: 'tool.ellipse', label: 'Ellipse', category: 'Tools', keys: ['O'], run: () => A.setTool('ellipse') },
   { id: 'tool.polygon', label: 'Polygon (click the corners; click the first one again to close)', category: 'Tools', keys: ['V'], run: () => A.setTool('polygon') },
   { id: 'tool.path', label: 'Path (click for corners, drag for curves; click the first node to close)', category: 'Tools', keys: ['J'], run: () => A.setTool('path') },
-  { id: 'tool.line', label: 'Line', category: 'Tools', keys: ['L'], run: () => A.setTool('line') },
+  { id: 'tool.line', label: 'Line', category: 'Tools', keys: ['L'], cadence: ['Alt+L'], run: () => A.setTool('line') },
   { id: 'tool.arrow', label: 'Arrow', category: 'Tools', keys: ['A'], run: () => A.setTool('arrow') },
   { id: 'tool.text', label: 'Text', category: 'Tools', keys: ['T'], cadence: ['N', 'T'], run: () => A.setTool('text') },
   { id: 'insert.equation', label: 'Insert equation', category: 'Tools', keys: ['Alt+='], run: () => window.dispatchEvent(new Event('nodal:equation')), when: () => !readOnly(), keywords: 'math maths formula latex word' },
@@ -304,14 +304,20 @@ for (const c of COMMANDS) {
 const SYMBOL_PAGE_OK = new Set(['file.import', 'file.export', 'file.print', 'file.copyPng', 'file.copySvg', 'file.exportSelection', 'file.exportArea', 'file.exportAllPages']);
 for (const c of COMMANDS) {
   const run = c.run;
-  if (c.id === 'wire.highlightNet') {
-    // on the symbol page N arms the pin tool (as the old editor's Pin tool key did)
+  if (c.id === 'wire.highlightNet' || c.id === 'tool.pin') {
+    // The circuit port and Nodal highlight shortcuts place real symbol pins here.
     c.run = () => {
       if (!S().symbolSession) return run();
       if (S().placing?.symbol === PIN_SYMBOL) set({ placing: null });
       else A.startPlacing(PIN_SYMBOL);
     };
-  } else if (c.id === 'file.save') {
+  } else if (c.id === 'view.check') {
+    c.run = () => {
+      if (!S().symbolSession) return run();
+      const problem = symbolProblem();
+      toast(problem || 'Symbol ready to save', problem ? 'error' : 'success');
+    };
+  } else if (c.id === 'file.save' || c.id === 'view.checkSave') {
     c.run = () => {
       if (!S().symbolSession) return run();
       const err = saveSymbolEditor();
@@ -564,6 +570,11 @@ export function setActiveKeymap(km: Record<string, string[]>) {
 export function keysFor(id: string): string[] {
   const c = COMMAND_MAP.get(id);
   return activeKeymap()[id] ?? (c ? defaultKeys(c, S().prefs.shortcuts) : []);
+}
+
+export function symbolPinKey(): string {
+  const commands = S().prefs.shortcuts === 'cadence' ? ['tool.pin', 'wire.highlightNet'] : ['wire.highlightNet', 'tool.pin'];
+  return prettyKey(commands.flatMap(keysFor)[0] ?? '');
 }
 
 export function findCommand(combo: string): Command | undefined {

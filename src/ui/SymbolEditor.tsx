@@ -1,8 +1,11 @@
 import { ArrowLeft, Circle, Code2, Cpu, History, Layers, Pencil, Pin, Plus, Save, Square, Trash2, Triangle, Upload, Wand2 } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { generateSymbol, parsePinLists, parsePinTable, type BodyShape, type GeneratorDraft } from '../model/symbols/generator';
+import { symbolPinKey } from '../store/commands';
 import { SymbolBody, SymbolPreview } from '../canvas/SymbolGraphic';
 import { compileSource, parseDraw, parsePorts } from '../model/symbols/dsl';
 import { baseSymbols, getSymbol, variantDefs } from '../model/registry';
+import { measureText } from '../model/geometry';
 import { CATEGORY_ORDER } from '../model/symbols';
 import { PIN_SYMBOL, isPin, makePin, nextPinName, pagePins, pageToSymbol, pinId, primsToShapes } from '../model/symbolPage';
 import { inferSide } from '../model/symbols/dsl';
@@ -20,8 +23,10 @@ import {
   setSymbolMeta,
   symbolCode,
   symbolDirty,
+  symbolProblem,
 } from '../store/symbolSession';
 import { svgToPrims } from '../io/svgImport';
+import { confirmDelete } from './Ask';
 import { Modal } from './Dialogs';
 import { useModalOpen } from './modalState';
 import { Field, NumberInput, Section, TextInput, shortcutHint } from './controls';
@@ -41,6 +46,8 @@ export function SymbolBar() {
   const session = useStore((s) => s.symbolSession);
   const doc = useStore((s) => s.doc);
   const placingPins = useStore((s) => s.placing?.symbol === PIN_SYMBOL);
+  const idle = useStore(s => s.tool === 'select' && !s.placing && !s.selection.length);
+  const pinKey = useStore(() => symbolPinKey());
   const past = useStore((s) => s.past.length);
   const [tools, setTools] = useState<ToolTab | null>(null);
   const [confirm, setConfirm] = useState(false);
@@ -49,8 +56,8 @@ export function SymbolBar() {
   const pins = useMemo(() => pagePins(doc), [doc]);
   // once anything has been drawn the start card stays gone, even when Undo empties the page again
   useEffect(() => {
-    if (past > 0) setQuickDismissed(true);
-  }, [past]);
+    if (past > 0 || !idle) setQuickDismissed(true);
+  }, [past, idle]);
   // the unsaved-changes question is a modal: Esc keeps editing, Tab stays inside it, no shortcut reaches the canvas behind
   useModalOpen(confirm);
   useEffect(() => {
@@ -84,7 +91,7 @@ export function SymbolBar() {
     if (!bar || !stage) return;
     const place = () => {
       const w = bar.clientWidth;
-      setFit(w < 520 ? ' tiny' : w < 860 ? ' compact' : '');
+      setFit(w < 625 ? ' tiny' : w < 1080 ? ' compact' : '');
       stage.style.setProperty('--symbar', `${Math.ceil(bar.offsetTop + bar.offsetHeight)}px`);
     };
     place();
@@ -95,14 +102,8 @@ export function SymbolBar() {
       stage.style.removeProperty('--symbar');
     };
   }, [session !== null]);
-  const problem = useMemo(() => {
-    try {
-      pageToSymbol(doc);
-      return null;
-    } catch (e) {
-      return (e as Error).message;
-    }
-  }, [doc]);
+  const problem = useMemo(() => symbolProblem(doc), [doc]);
+  useEffect(() => setError(null), [doc, session?.meta]);
   if (!session) return null;
   const { meta, editing, seedIds, draft } = session;
   const title = seedIds ? 'New symbol from the selection' : editing ? (session.customising ? `Customising “${getSymbol(session.stash.doc, editing).name}”` : 'Editing symbol') : 'New symbol';
@@ -114,51 +115,51 @@ export function SymbolBar() {
   const cancel = () => (symbolDirty() ? setConfirm(true) : closeSymbolEditor());
   const togglePins = () => (placingPins ? set({ placing: null }) : A.startPlacing(PIN_SYMBOL));
   // a brand-new symbol nobody has touched yet (empty, or still the starter drawing it opens with)
-  const blank = !editing && !seedIds && !draft && !quickDismissed && !tools && (Object.keys(doc.items).length === 0 || past === 0);
+  const blank = !editing && !seedIds && !draft && idle && !quickDismissed && !tools && (Object.keys(doc.items).length === 0 || past === 0);
   return (
     <>
     <div className={`symbol-bar${fit}`} role="toolbar" aria-label="Symbol editor" ref={barRef}>
-      <button className="secondary-btn" onClick={cancel} title="Back to the circuit without saving">
+      <button className="secondary-btn" aria-label="Back to circuit" onClick={cancel} title="Back to the circuit without saving">
         <ArrowLeft size={14} /> <span className="sb-label">Circuit</span>
       </button>
       <div className="symbol-bar-title">
         <span className="symbol-bar-kicker">{title}</span>
         <span className="symbol-bar-ident">
-          <input className="input symbol-bar-name" value={meta.name} aria-label="Symbol name" placeholder="Symbol name" onChange={(e) => setSymbolMeta({ name: e.target.value })} />
+          <input onFocus={e => e.currentTarget.select()} onKeyDown={e => { if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur(); }} className="input symbol-bar-name"  value={meta.name} aria-label="Symbol name" placeholder="Symbol name" onChange={(e) => setSymbolMeta({ name: e.target.value })} />
           <label className="symbol-bar-prefix" title="Reference prefix: R for resistors, U for ICs, Q for transistors…">
             <span>Ref</span>
-            <input className="input" value={meta.prefix} aria-label="Reference prefix" placeholder="U" maxLength={6} spellCheck={false} onChange={(e) => setSymbolMeta({ prefix: e.target.value.replace(/\s/g, '') })} />
+            <input className="input" value={meta.prefix} aria-label="Reference prefix" onKeyDown={e => { if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur(); }} placeholder="U" maxLength={6} spellCheck={false} onChange={(e) => setSymbolMeta({ prefix: e.target.value.replace(/\s/g, '') })} />
           </label>
         </span>
       </div>
       <span className="divider" />
-      <button className={placingPins ? 'secondary-btn sb-pin-btn active' : 'secondary-btn sb-pin-btn'} onClick={togglePins} title="Add pins: click where wires should connect — near a lead's end it snaps onto it (N; Esc to stop)">
+      <button className={placingPins ? 'secondary-btn sb-pin-btn active' : 'secondary-btn sb-pin-btn'} onClick={togglePins} aria-label="Add pin" aria-pressed={placingPins} title={`Place pins at wire ends${pinKey ? " (" + pinKey + ")" : ""}. Esc to stop.`}>
         <Pin size={14} /> <span className="sb-label">Add pin</span>
-        <kbd className="sb-kbd">N</kbd>
+        {pinKey && <kbd className="sb-kbd">{pinKey}</kbd>}
       </button>
       <span className={pins.length ? 'symbol-bar-count' : 'symbol-bar-count warn'} title="Pins of the symbol (select one to rename it)">
         {pins.length} pin{pins.length === 1 ? '' : 's'}
       </span>
       <span className="divider" />
       <div className="sb-gen" role="group" aria-label="Generators">
-        <button className="secondary-btn" title="Symbol generator: build an IC, amplifier or source outline from pin names" onClick={() => setTools('chip')}>
+        <button className="secondary-btn" aria-label="Generate symbol" title="Symbol generator: build an IC, amplifier or source outline from pin names" onClick={() => setTools('chip')}>
           <Wand2 size={14} /> <span className="sb-label">Generate</span>
         </button>
-        <button className="secondary-btn" title="Import an SVG drawing as the symbol" onClick={() => setTools('svg')}>
+        <button className="secondary-btn" aria-label="Import SVG" title="Import an SVG drawing as the symbol" onClick={() => setTools('svg')}>
           <Upload size={14} /> <span className="sb-label">SVG</span>
         </button>
-        <button className="secondary-btn" title="Symbol code (drawing commands and pin list)" onClick={() => setTools('code')}>
+        <button className="secondary-btn" aria-label="Symbol code" title="Symbol code (drawing commands and pin list)" onClick={() => setTools('code')}>
           <Code2 size={14} /> <span className="sb-label">Code</span>
         </button>
       </div>
       <span className="grow" />
       {(error || problem) && <span className="symbol-bar-error">{problem ?? error}</span>}
       {meta.id && !meta.variantOf && (
-        <button className="secondary-btn" onClick={() => save(true)} disabled={!!problem} title="Save as a new symbol, leaving the original as it was">
+        <button className="secondary-btn" onClick={() => save(true)} disabled={!!problem || !!draft} title="Save as a new symbol, leaving the original as it was">
           <span className="sb-label">Save as </span>copy
         </button>
       )}
-      <button className="primary-btn" onClick={() => save(false)} disabled={!!problem} title={`Save the symbol and go back to the circuit${shortcutHint('file.save')}`}>
+      <button className="primary-btn" onClick={() => save(false)} disabled={!!problem || !!draft} title={`Save the symbol and go back to the circuit${shortcutHint('file.save')}`}>
         <Save size={14} /> <span className="sb-label">{meta.variantOf ? (meta.id ? 'Save this type' : 'Add this type') : meta.id ? 'Save symbol' : 'Add to library'}</span>
         <span className="sb-short">Save</span>
       </button>
@@ -178,17 +179,17 @@ export function SymbolBar() {
     {confirm && (
       <div className="se-confirm-backdrop" onPointerDown={(e) => e.target === e.currentTarget && setConfirm(false)}>
         <div className="se-confirm" role="alertdialog" aria-label="Unsaved changes">
-          <strong>Save your changes to this symbol?</strong>
+          <strong>{draft ? 'Discard the recovered draft and leave?' : 'Save your changes to this symbol?'}</strong>
           <span className="muted small">If you go back without saving, your changes are lost.</span>
           <div className="btn-row">
             <button className="secondary-btn danger" onClick={closeSymbolEditor}>
-              Don’t save
+              {draft ? 'Discard and leave' : 'Don’t save'}
             </button>
             <span className="grow" />
             <button className="secondary-btn" autoFocus onClick={() => setConfirm(false)}>
               Keep editing
             </button>
-            <button
+            {!draft && <button
               className="primary-btn"
               onClick={() => {
                 setConfirm(false);
@@ -196,13 +197,13 @@ export function SymbolBar() {
               }}
             >
               Save
-            </button>
+            </button>}
           </div>
         </div>
       </div>
     )}
     {tools && <SymbolTools tab={tools} setTab={setTools} />}
-    {blank && <QuickStart onGenerate={() => setTools('chip')} onSvg={() => setTools('svg')} onBlank={() => {
+    {blank && <QuickStart onDismiss={() => setQuickDismissed(true)} onGenerate={() => setTools('chip')} onSvg={() => setTools('svg')} onBlank={() => {
           setQuickDismissed(true);
           if (Object.keys(S().doc.items).length) replaceSymbolPage([], []);
         }} />}
@@ -241,15 +242,15 @@ function starterPart(kind: 2 | 3): { prims: Prim[]; ports: PortDef[] } {
 }
 
 /** Floating start card on a brand-new, empty symbol page. */
-function QuickStart({ onGenerate, onSvg, onBlank }: { onGenerate: () => void; onSvg: () => void; onBlank: () => void }) {
+function QuickStart({ onGenerate, onSvg, onBlank, onDismiss }: { onDismiss: () => void; onGenerate: () => void; onSvg: () => void; onBlank: () => void }) {
   const starter = (kind: 2 | 3) => {
     const { prims, ports } = starterPart(kind);
     replaceSymbolPage(prims, ports);
   };
   return (
-    <div className="se-quickstart" role="dialog" aria-label="Start a symbol">
+    <div className="se-quickstart" role="group" aria-label="Start a symbol">
       <div className="se-qs-head">
-        <strong>Start your symbol</strong>
+        <strong>Start with a template</strong>
         <button className="link-btn" onClick={onBlank}>
           Start blank
         </button>
@@ -258,8 +259,8 @@ function QuickStart({ onGenerate, onSvg, onBlank }: { onGenerate: () => void; on
         <button className="se-qs-tile primary" onClick={onGenerate}>
           <Cpu size={18} />
           <span>
-            <b>Generate IC / Block</b>
-            <small>Pins by name, live preview</small>
+            <b>Generate from pins</b>
+            <small>Lists, buses or spreadsheet</small>
           </span>
         </button>
         <button className="se-qs-tile" onClick={() => starter(2)}>
@@ -268,7 +269,7 @@ function QuickStart({ onGenerate, onSvg, onBlank }: { onGenerate: () => void; on
             <rect x="9" y="3" width="22" height="10" rx="1" />
           </svg>
           <span>
-            <b>2-Pin Passive</b>
+            <b>Two-pin passive</b>
             <small>60 × 20 body, pins 1 · 2</small>
           </span>
         </button>
@@ -278,7 +279,7 @@ function QuickStart({ onGenerate, onSvg, onBlank }: { onGenerate: () => void; on
             <rect x="10" y="1" width="20" height="17" rx="1" />
           </svg>
           <span>
-            <b>3-Pin Device</b>
+            <b>Three-pin device</b>
             <small>60 × 60 body, pins 1 · 2 · 3</small>
           </span>
         </button>
@@ -290,9 +291,7 @@ function QuickStart({ onGenerate, onSvg, onBlank }: { onGenerate: () => void; on
           </span>
         </button>
       </div>
-      <p className="se-qs-hint">
-        Or draw directly on the canvas with the tools on the left · Press <kbd>N</kbd> to place pins
-      </p>
+      <button className="link-btn se-qs-hint" onClick={onDismiss}>Keep the drawing and start editing</button>
     </div>
   );
 }
@@ -338,6 +337,7 @@ function SchematicPreview({ def, height = 170, refText, valueText }: { def: Symb
 /** Generators that replace the page's drawing: chip builder, SVG import, symbol code. */
 function SymbolTools({ tab, setTab: setTool }: { tab: ToolTab; setTab: (t: ToolTab | null) => void }) {
   const [err, setErr] = useState<string | null>(null);
+  const [code] = useState(symbolCode);
   const done = () => setTool(null);
   // an error belongs to the tab it came from
   const setTab = (t: ToolTab | null) => {
@@ -345,10 +345,10 @@ function SymbolTools({ tab, setTab: setTool }: { tab: ToolTab; setTab: (t: ToolT
     setTool(t);
   };
   return (
-    <Modal title="Symbol generators" onClose={done} width={tab === 'chip' ? 880 : 760} className="symbol-editor">
+    <Modal title="Create symbol" onClose={done} width={tab === 'chip' ? 960 : 760} className="symbol-editor">
       <div className="tabs inline">
         <button className={tab === 'chip' ? 'active' : ''} onClick={() => setTab('chip')}>
-          <Wand2 size={13} /> Symbol generator
+          <Wand2 size={13} /> Generate
         </button>
         <button className={tab === 'svg' ? 'active' : ''} onClick={() => setTab('svg')}>
           <Upload size={13} /> Import SVG
@@ -358,16 +358,16 @@ function SymbolTools({ tab, setTab: setTool }: { tab: ToolTab; setTab: (t: ToolT
         </button>
       </div>
       {tab !== 'chip' && <p className="muted small">These replace what is on the symbol page (Undo brings it back).</p>}
-      {tab === 'chip' && (
+      <div hidden={tab !== 'chip'}>
         <ChipBuilder
-          onBuild={(b) => {
-            replaceSymbolPage(b.prims, b.ports);
+          onBuild={(b, recipe) => {
+            replaceSymbolPage(b.prims, b.ports, recipe, b.pinLabels);
             if (!S().symbolSession?.meta.prefix) setSymbolMeta({ prefix: 'U' });
             done();
           }}
         />
-      )}
-      {tab === 'svg' && (
+      </div>
+      <div hidden={tab !== 'svg'}>
         <SvgImport
           onImport={(p) => {
             replaceSymbolPage(p, []);
@@ -375,10 +375,10 @@ function SymbolTools({ tab, setTab: setTool }: { tab: ToolTab; setTab: (t: ToolT
             toast('Imported: now add pins where wires should connect');
           }}
         />
-      )}
-      {tab === 'code' && (
+      </div>
+      <div hidden={tab !== 'code'}>
         <CodePane
-          src={symbolCode()}
+          src={code}
           onApply={(draw, portsText) => {
             try {
               replaceSymbolPage(parseDraw(draw), parsePorts(portsText, 1e6, 1e6));
@@ -388,7 +388,7 @@ function SymbolTools({ tab, setTab: setTool }: { tab: ToolTab; setTab: (t: ToolT
             }
           }}
         />
-      )}
+      </div>
       {err && <div className="error-note">{err}</div>}
     </Modal>
   );
@@ -465,8 +465,8 @@ export function SymbolProps() {
             value={meta.variantOf ?? ''}
             onChange={(e) => setSymbolMeta({ variantOf: e.target.value || undefined, ...(e.target.value ? {} : { variantName: '' }) })}
           >
-            <option value="">— standalone symbol —</option>
-            {bases.map((b) => (
+            <option value="">Standalone symbol</option>
+            {bases.filter(b => b.id !== meta.id).map((b) => (
               <option key={b.id} value={b.id}>
                 {b.name} · {b.category}
               </option>
@@ -493,7 +493,10 @@ export function SymbolProps() {
                   <Pencil size={11} />
                 </button>
                 {t.id !== manageBase.id && (
-                  <button className="mini-btn" title="Delete this type" onClick={() => removeSymbolType(manageBase.id, t.id)}>
+                  <button className="mini-btn" title="Delete this type" disabled={t.id === session.editing} onClick={async () => {
+                    if (await confirmDelete('Delete this drawing type?', 'Placed parts will use the standard drawing. This library change takes effect immediately, even if you leave without saving.'))
+                      removeSymbolType(manageBase.id, t.id);
+                  }}>
                     <Trash2 size={11} />
                   </button>
                 )}
@@ -523,18 +526,26 @@ export function SymbolProps() {
 /** Pins in order: rename, find, delete; and which side of the outline each leaves from. */
 function PinList({ pins, box }: { pins: ComponentItem[]; box: { x: number; y: number; w: number; h: number } | null }) {
   const selection = useStore((s) => s.selection);
+  const [query, setQuery] = useState('');
+  const matching = pins.filter(p => p.ref.toLowerCase().includes(query.trim().toLowerCase()));
   const names = new Map<string, number>();
   for (const p of pins) names.set(pinId(p.ref), (names.get(pinId(p.ref)) ?? 0) + 1);
   return (
     <div className="pin-list">
-      {pins.map((p) => (
+      {(pins.length > 6 || query) && <input type="search" className="input" placeholder="Find a pin…" aria-label="Find a pin" value={query} onChange={e => setQuery(e.target.value)}
+        onKeyDown={e => {
+          if (e.key === 'Escape') { setQuery(''); e.currentTarget.blur(); }
+          if (e.key === 'Enter' && matching.length) { select([matching[0].id]); A.revealItems([matching[0].id]); }
+        }} />}
+      {query && !matching.length && <span className="muted small">No matching pins</span>}
+      {matching.map((p) => (
         <div key={p.id} className={selection.includes(p.id) ? 'pin-row active' : 'pin-row'} onPointerEnter={() => set({ layerHover: [p.id] })} onPointerLeave={() => set({ layerHover: [] })}>
-          <button className="mini-btn" title="Select this pin" onClick={() => select([p.id])}>
+          <button className="mini-btn" title="Select and reveal this pin" onClick={() => { select([p.id]); A.revealItems([p.id]); }}>
             <Pin size={11} />
           </button>
           <PinName pin={p} dup={(names.get(pinId(p.ref)) ?? 0) > 1} />
           <span className="pin-side muted small">{box ? inferSide(p.x - box.x, p.y - box.y, box.w, box.h) : ''}</span>
-          <button className="mini-btn" title="Delete this pin" onClick={() => mutate((d) => void delete d.items[p.id], S().selection.filter((id) => id !== p.id))}>
+          <button className="mini-btn" title="Delete this pin" disabled={p.locked} onClick={() => { select([p.id]); A.deleteSelection(); set({ layerHover: [] }); }}>
             <Trash2 size={11} />
           </button>
         </div>
@@ -562,6 +573,7 @@ const SIDES: { side: Side; key: string; label: string }[] = [
 
 /** Name + side + "+": adds a pin on the next grid slot along that edge of the symbol. */
 function PinQuickAdd() {
+  const pinKey = useStore(() => symbolPinKey());
   const doc = useStore((s) => s.doc);
   const placingPins = useStore((s) => s.placing?.symbol === PIN_SYMBOL);
   const [name, setName] = useState('');
@@ -581,6 +593,7 @@ function PinQuickAdd() {
           spellCheck={false}
           onChange={(e) => setName(e.target.value)}
           onKeyDown={(e) => {
+            if (e.key === 'Escape') e.currentTarget.blur();
             if (e.key === 'Enter') {
               e.preventDefault();
               submit();
@@ -599,7 +612,7 @@ function PinQuickAdd() {
         </button>
       </div>
       <button className={placingPins ? 'secondary-btn pin-quick-place active' : 'secondary-btn pin-quick-place'} onClick={() => (placingPins ? set({ placing: null }) : A.startPlacing(PIN_SYMBOL))}>
-        <Pin size={13} /> Place on canvas <kbd>N</kbd>
+        <Pin size={13} /> Place on canvas {pinKey && <kbd>{pinKey}</kbd>}
       </button>
     </div>
   );
@@ -683,8 +696,8 @@ function addSidePin(side: Side, name: string): boolean {
     id = pin.id;
     d.items[pin.id] = pin;
   });
-  if (id) select([id]);
-  return true;
+  if (id) set({ layerHover: [] });
+  return !!id;
 }
 
 function renamePin(id: string, name: string) {
@@ -692,7 +705,15 @@ function renamePin(id: string, name: string) {
   if (!v) return;
   mutate((d) => {
     const c = d.items[id];
-    if (c?.type === 'component') c.ref = v;
+    if (!isPin(c) || c.locked) return;
+    const label = c.pinLabelId && d.items[c.pinLabelId];
+    if (label && label.type === 'shape' && !label.locked && label.kind === 'text' && label.text && pinId(label.text) === pinId(c.ref)) {
+      const width = measureText(v, label.fontSize ?? 9).w;
+      label.x += (label.w - width) * (label.align === 'end' ? 1 : label.align === 'middle' ? 0.5 : 0);
+      label.w = width;
+      label.text = v;
+    }
+    c.ref = v;
   });
 }
 
@@ -715,10 +736,15 @@ export function PinPanel({ c }: { c: ComponentItem }) {
         <Field label="Name" hint="Wires connect to the pin by this name; double-click a pin to come back here">
           <PinName pin={c} dup={dup} focusKey="value" />
         </Field>
+        {(['x', 'y'] as const).map(axis => (
+          <Field key={axis} label={axis.toUpperCase()}>
+            <NumberInput value={c[axis]} step={doc.settings.grid} suffix="px"
+              onChange={value => A.updateItems([c.id], item => { if (isPin(item)) item[axis] = value; })} />
+          </Field>
+        ))}
         {dup && <div className="error-note">Another pin is called “{c.ref}”: each pin needs its own name.</div>}
         <div className="muted small">
-          At {Math.round(c.x)}, {Math.round(c.y)}
-          {side && ` · wires leave it to the ${side}`}
+          {side && `Wire exit · ${side}`}
         </div>
         <div className="btn-row">
           <button className="secondary-btn" onClick={() => A.startPlacing(PIN_SYMBOL)}>
@@ -734,20 +760,6 @@ export function PinPanel({ c }: { c: ComponentItem }) {
 /* ------------------------------------------------------------------ */
 /* Chip builder                                                        */
 /* ------------------------------------------------------------------ */
-
-type BodyShape = 'box' | 'triangle' | 'circle';
-
-interface GenOptions {
-  shape: BodyShape;
-  left: string[];
-  right: string[];
-  top: string[];
-  bottom: string[];
-  title: string;
-  pitch: number;
-  lead: number;
-  numbers: boolean;
-}
 
 interface GenPreset {
   label: string;
@@ -767,213 +779,108 @@ const GEN_PRESETS: GenPreset[] = [
   { label: '2-Pin', shape: 'circle', left: '', right: '', top: '+', bottom: '-', title: '' },
 ];
 
-const c20 = (v: number) => Math.ceil(v / 20) * 20;
-const n10 = (v: number) => Math.round(v / 10) * 10;
-/** `n` slots `pitch` apart, centred on `mid` (snapped to the 10 px grid). */
-const centred = (n: number, mid: number, pitch: number) => Array.from({ length: n }, (_, i) => n10(mid + (i - (n - 1) / 2) * pitch));
-
-/**
- * Builds a symbol drawing from pin names: a body (box, amplifier triangle or
- * circle), a lead out to each pin, the pin names inside the body and, if asked,
- * pin numbers counted anticlockwise from the top left as on an IC.
- */
-export function generateSymbol(o: GenOptions): { w: number; h: number; prims: Prim[]; ports: PortDef[] } {
-  const { shape, left: L, right: R, top: T, bottom: B, pitch: p, lead } = o;
-  const x0 = L.length ? lead : 0;
-  const y0 = T.length ? lead : 0;
-  let bodyW: number;
-  let bodyH: number;
-  if (shape === 'box') {
-    const rows = Math.max(L.length, R.length, 1);
-    const cols = Math.max(T.length, B.length, 0);
-    const maxName = Math.max(0, ...L.map((s) => s.length)) + Math.max(0, ...R.map((s) => s.length));
-    bodyW = Math.max(60, c20(maxName * 6.2 + 30), c20((cols + 1) * p));
-    bodyH = Math.max(40, c20((rows + 1) * p));
-  } else if (shape === 'triangle') {
-    bodyH = Math.max(60, c20((Math.max(L.length, R.length, 1) + 1) * p));
-    bodyW = Math.max(bodyH, c20((Math.max(T.length, B.length) + 1) * p * 2));
-  } else {
-    bodyW = bodyH = Math.max(40, c20((Math.max(L.length, R.length, T.length, B.length, 1) + 1) * p));
-  }
-  const x1 = x0 + bodyW;
-  const y1 = y0 + bodyH;
-  const w = x1 + (R.length ? lead : 0);
-  const h = y1 + (B.length ? lead : 0);
-  const xc = (x0 + x1) / 2;
-  const yc = (y0 + y1) / 2;
-  const r = bodyW / 2;
-  const prims: Prim[] = [];
-  if (shape === 'box') prims.push({ t: 'rect', x: x0, y: y0, w: bodyW, h: bodyH, rx: 2, fill: 'bg' });
-  else if (shape === 'triangle') prims.push({ t: 'poly', pts: [x0, y0, x1, yc, x0, y1], fill: 'bg' });
-  else prims.push({ t: 'circle', cx: xc, cy: yc, r, fill: 'bg' });
-
-  // where each pin sits (p*) and where its lead meets the body (b*)
-  type Spot = { name: string; side: Side; px: number; py: number; bx: number; by: number };
-  const along = (n: number, start: number, mid: number) => (shape === 'box' ? Array.from({ length: n }, (_, i) => start + p * (i + 1)) : centred(n, mid, p));
-  const circleEdge = (d: number) => Math.sqrt(Math.max(0, r * r - d * d));
-  const spots: Record<Side, Spot[]> = { left: [], right: [], top: [], bottom: [] };
-  along(L.length, y0, yc).forEach((y, i) => {
-    const bx = shape === 'circle' ? xc - circleEdge(y - yc) : x0;
-    spots.left.push({ name: L[i], side: 'left', px: 0, py: y, bx, by: y });
-  });
-  along(R.length, y0, yc).forEach((y, i) => {
-    const bx = shape === 'circle' ? xc + circleEdge(y - yc) : shape === 'triangle' ? x0 + bodyW * (1 - Math.abs(y - yc) / (bodyH / 2)) : x1;
-    spots.right.push({ name: R[i], side: 'right', px: w, py: y, bx, by: y });
-  });
-  along(T.length, x0, xc).forEach((x, i) => {
-    const by = shape === 'circle' ? yc - circleEdge(x - xc) : shape === 'triangle' ? y0 + ((bodyH / 2) * (x - x0)) / bodyW : y0;
-    spots.top.push({ name: T[i], side: 'top', px: x, py: 0, bx: x, by });
-  });
-  along(B.length, x0, xc).forEach((x, i) => {
-    const by = shape === 'circle' ? yc + circleEdge(x - xc) : shape === 'triangle' ? y1 - ((bodyH / 2) * (x - x0)) / bodyW : y1;
-    spots.bottom.push({ name: B[i], side: 'bottom', px: x, py: h, bx: x, by });
-  });
-
-  const ports: PortDef[] = [];
-  const used = new Set<string>();
-  // anticlockwise from the top left: left down, bottom across, right up, top back
-  const order = [...spots.left, ...spots.bottom, ...[...spots.right].reverse(), ...[...spots.top].reverse()];
-  order.forEach((s, k) => {
-    const rb = (v: number) => Math.round(v * 100) / 100;
-    prims.push({ t: 'line', pts: [s.px, s.py, rb(s.bx), rb(s.by)] });
-    const label = !(shape === 'triangle' && s.side === 'right');
-    if (label) {
-      if (s.side === 'left') prims.push({ t: 'text', x: rb(s.bx + 4), y: s.by + 3.5, size: 9, anchor: 'start', text: s.name });
-      else if (s.side === 'right') prims.push({ t: 'text', x: rb(s.bx - 4), y: s.by + 3.5, size: 9, anchor: 'end', text: s.name });
-      else if (s.side === 'top') prims.push({ t: 'text', x: s.bx, y: rb(s.by + 11), size: 8, anchor: 'middle', text: s.name });
-      else prims.push({ t: 'text', x: s.bx, y: rb(s.by - 4), size: 8, anchor: 'middle', text: s.name });
-    }
-    if (o.numbers && lead >= 10) {
-      const n = String(k + 1);
-      if (s.side === 'left' || s.side === 'right') prims.push({ t: 'text', x: rb((s.px + s.bx) / 2), y: s.py - 3, size: 7, anchor: 'middle', text: n });
-      else prims.push({ t: 'text', x: s.px + 3, y: rb((s.py + s.by) / 2 + 2.5), size: 7, anchor: 'start', text: n });
-    }
-    let id = s.name.replace(/[\s:,]/g, '_');
-    while (used.has(id)) id += '_';
-    used.add(id);
-    ports.push({ id, name: s.name, x: s.px, y: s.py, side: s.side });
-  });
-  if (o.title) {
-    const tx = shape === 'triangle' ? x0 + bodyW * 0.38 : xc;
-    prims.push({ t: 'text', x: rb2(tx), y: yc + 4, size: shape === 'circle' ? 10 : 11, anchor: 'middle', text: o.title });
-  }
-  return { w, h, prims, ports };
-}
-
-const rb2 = (v: number) => Math.round(v * 100) / 100;
-
-export function ChipBuilder({ onBuild }: { onBuild: (b: { w: number; h: number; prims: Prim[]; ports: PortDef[] }) => void }) {
+function ChipBuilder({ onBuild }: { onBuild: (b: ReturnType<typeof generateSymbol>, draft: GeneratorDraft) => void }) {
   const prefix = useStore((s) => s.symbolSession?.meta.prefix || 'U');
-  const [shape, setShape] = useState<BodyShape>('box');
-  const [left, setLeft] = useState('VCC\nIN1\nIN2\nGND');
-  const [right, setRight] = useState('OUT1\nOUT2');
-  const [top, setTop] = useState('');
-  const [bottom, setBottom] = useState('');
-  const [title, setTitle] = useState('IC');
-  const [pitch, setPitch] = useState(20);
-  const [lead, setLead] = useState(20);
-  const [numbers, setNumbers] = useState(true);
-  const lines = (s: string) => s.split(/[\n,]/).map((x) => x.trim()).filter(Boolean);
-  const built = useMemo(
-    () => generateSymbol({ shape, left: lines(left), right: lines(right), top: lines(top), bottom: lines(bottom), title, pitch, lead, numbers }),
-    [shape, left, right, top, bottom, title, pitch, lead, numbers],
-  );
-  const preview = useMemo<SymbolDef>(() => ({ id: 'gen-preview', name: title || 'Symbol', category: 'My symbols', w: built.w, h: built.h, prims: built.prims, ports: built.ports, prefix }), [built, title, prefix]);
-  const dupNames = useMemo(() => {
-    const seen = new Set<string>();
-    const dups = new Set<string>();
-    for (const p of built.ports) {
-      const k = pinId(p.name);
-      if (seen.has(k)) dups.add(p.name);
-      seen.add(k);
+  const [draft, setDraft] = useState<GeneratorDraft>(() => S().doc.generator ?? {
+    shape: 'box', left: 'IN1\nIN2', right: 'OUT1\nOUT2', top: 'VCC', bottom: 'GND',
+    title: 'IC', pitch: 20, lead: 20, numbers: true,
+  });
+  const patch = (change: Partial<GeneratorDraft>) => setDraft(prev => ({ ...prev, ...change }));
+  const [table, setTable] = useState<string | null>(null);
+  const [previous, setPrevious] = useState<GeneratorDraft | null>(null);
+  const { shape, title, pitch, lead, numbers } = draft;
+  const result = useMemo(() => {
+    try {
+      const current = table === null ? draft : { ...draft, ...parsePinTable(table) };
+      const pins = parsePinLists(current);
+      const built = generateSymbol({ ...current, ...pins });
+      if (!built.ports.length) throw new Error('Add at least one pin to generate a symbol.');
+      const preview: SymbolDef = { ...built, id: 'preview', name: title, prefix, category: 'My symbols' };
+      return { current, built, preview, pins };
+    } catch (e) {
+      return { error: (e as Error).message };
     }
-    return [...dups];
-  }, [built]);
-  const applyPreset = (pr: GenPreset) => {
-    setShape(pr.shape);
-    setLeft(pr.left);
-    setRight(pr.right);
-    setTop(pr.top);
-    setBottom(pr.bottom);
-    setTitle(pr.title);
-  };
+  }, [draft, table, title, prefix]);
   const shapes: { id: BodyShape; label: string; icon: JSX.Element }[] = [
-    { id: 'box', label: 'IC / Box', icon: <Square size={13} /> },
-    { id: 'triangle', label: 'Triangle / Amp', icon: <Triangle size={13} style={{ transform: 'rotate(90deg)' }} /> },
-    { id: 'circle', label: 'Circle / Source', icon: <Circle size={13} /> },
+    { id: 'box', label: 'Block', icon: <Square size={14} /> },
+    { id: 'triangle', label: 'Amplifier', icon: <Triangle size={14} style={{ transform: 'rotate(90deg)' }} /> },
+    { id: 'circle', label: 'Source', icon: <Circle size={14} /> },
   ];
-  const pinBox = (label: string, value: string, set: (v: string) => void, rows: number) => (
-    <Field label={label} wide>
-      <textarea className="input mono" rows={rows} value={value} spellCheck={false} onChange={(e) => set(e.target.value)} />
-    </Field>
-  );
+  const replace = (next: GeneratorDraft) => {
+    setPrevious(draft);
+    setDraft(next);
+    setTable(null);
+  };
   return (
     <div className="chip-builder gen-split">
       <div className="gen-controls">
         <div className="gen-block">
-          <span className="gen-label">Body shape</span>
-          <div className="gen-seg" role="radiogroup" aria-label="Body shape">
-            {shapes.map((s) => (
-              <button key={s.id} role="radio" aria-checked={shape === s.id} className={shape === s.id ? 'active' : ''} onClick={() => setShape(s.id)}>
-                {s.icon} {s.label}
-              </button>
-            ))}
+          <div className="gen-row">
+            <span className="gen-label">Templates</span>
+            {previous && <button className="link-btn" onClick={() => replace(previous)}>Restore previous</button>}
           </div>
-        </div>
-        <div className="gen-block">
-          <span className="gen-label">Quick presets</span>
           <div className="gen-presets">
-            {GEN_PRESETS.map((pr) => (
-              <button key={pr.label} className="gen-chip" onClick={() => applyPreset(pr)}>
-                {pr.label}
-              </button>
+            {GEN_PRESETS.map(({ label, ...pr }) => (
+              <button key={label} disabled={table !== null} className="gen-chip" onClick={() => replace({ ...draft, ...pr })}>{label}</button>
             ))}
           </div>
         </div>
-        <div className="chip-grid gen-pins">
-          {pinBox('Left pins', left, setLeft, 5)}
-          {pinBox('Right pins', right, setRight, 5)}
-          {pinBox('Top pins', top, setTop, 2)}
-          {pinBox('Bottom pins', bottom, setBottom, 2)}
+        <div className="gen-seg" role="group" aria-label="Body shape">
+          {shapes.map((s) => (
+            <button key={s.id} aria-pressed={shape === s.id} className={shape === s.id ? 'active' : ''} onClick={() => patch({ shape: s.id })}>
+              {s.icon} {s.label}
+            </button>
+          ))}
         </div>
+        <div className="gen-row">
+          <span className="gen-label">{table === null ? 'Pin names' : 'Paste two columns'}</span>
+          {table === null ? <button className="link-btn" onClick={() => setTable('')}>Paste pin table</button> :
+            <div className="btn-row">
+              <button className="link-btn" onClick={() => setTable(null)}>Cancel</button>
+              <button className="secondary-btn" disabled={!result.current} onClick={() => result.current && replace(result.current)}>Use rows</button>
+            </div>}
+        </div>
+        {table === null ? <>
+          <div className="chip-grid gen-pins">
+            {SIDES.map(({ side, label }) => (
+              <label className="gen-side" key={side}>
+                <span>{label} <small>{result.pins?.[side].length}</small></span>
+                <textarea className="input mono" rows={side === 'top' || side === 'bottom' ? 2 : 4} value={draft[side]} aria-label={label + ' pins'}
+                  placeholder="No pins" spellCheck={false} onChange={(e) => patch({ [side]: e.target.value })} />
+              </label>
+            ))}
+          </div>
+          <p className="muted small gen-help">Separate names with commas or new lines. Expand a bus with <code>D[7:0]</code> or <code>{'Q<0:7>'}</code>.</p>
+        </> : <>
+          <textarea className="input mono gen-table" rows={9} autoFocus spellCheck={false} aria-label="Pin table" value={table}
+            placeholder={'Name,Side\nDATA[7:0],left\nCLK,left\nOUT,right\nVCC,top\nGND,bottom'} onChange={e => setTable(e.target.value)} />
+          <p className="muted small gen-help">Paste names and sides separated by tabs or commas. Use left, right, top or bottom. Rows replace all four lists.</p>
+        </>}
         <div className="gen-options">
           <label className="gen-opt gen-title">
-            <span>Title</span>
-            <input className="input" value={title} placeholder="none" onChange={(e) => setTitle(e.target.value)} />
+            <span>Body text</span>
+            <input className="input" value={title} placeholder="Optional" onChange={(e) => patch({ title: e.target.value })} />
           </label>
-          <label className="gen-opt">
-            <span>Pitch</span>
-            <select className="input" value={pitch} onChange={(e) => setPitch(+e.target.value)}>
-              {[20, 30, 40].map((v) => (
-                <option key={v} value={v}>
-                  {v} px
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="gen-opt">
-            <span>Lead</span>
-            <select className="input" value={lead} onChange={(e) => setLead(+e.target.value)}>
-              {[10, 20].map((v) => (
-                <option key={v} value={v}>
-                  {v} px
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="check gen-opt-check">
-            <input type="checkbox" checked={numbers} onChange={(e) => setNumbers(e.target.checked)} /> Pin numbers
+          {(['pitch', 'lead'] as const).map(key => (
+            <label key={key} className="gen-opt">
+              <span>{key}</span>
+              <select className="input" value={key === 'pitch' ? pitch : lead} onChange={(e) => patch({ [key]: +e.target.value })}>
+                {(key === 'pitch' ? [20, 30, 40] : [10, 20]).map(v => <option key={v} value={v}>{v} px</option>)}
+              </select>
+            </label>
+          ))}
+          <label className="check gen-opt-check" title="Number anticlockwise from the upper left">
+            <input type="checkbox" checked={numbers} onChange={(e) => patch({ numbers: e.target.checked })} /> Pin numbers
           </label>
         </div>
-        <p className="muted small gen-help">One pin name per line (or comma separated). Tweak the result with the drawing tools afterwards.</p>
       </div>
       <div className="gen-preview">
-        <SchematicPreview def={preview} height={340} refText={`${prefix}1`} valueText={title || 'Value'} />
-        {dupNames.length > 0 && <div className="error-note">Pin names repeat: {dupNames.join(', ')} — each pin needs its own name.</div>}
-        <button className="primary-btn gen-cta" onClick={() => onBuild(built)} disabled={!built.ports.length || dupNames.length > 0}>
-          <Wand2 size={14} /> Generate symbol
+        {result.preview ? <SchematicPreview def={result.preview} height={390} refText={prefix + '1'} valueText="" /> :
+          <div className="se-schem gen-invalid" role="status">{result.error}</div>}
+        <button className="primary-btn gen-cta" disabled={!result.built} onClick={() => result.built && onBuild(result.built, result.current)}>
+          <Wand2 size={15} /> Generate symbol
         </button>
-        <span className="muted small gen-note">Replaces what is on the symbol page · Undo brings it back</span>
+        <span className="muted small gen-note">Replaces the drawing, including manual edits. Undo restores it.</span>
       </div>
     </div>
   );

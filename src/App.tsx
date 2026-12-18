@@ -84,7 +84,9 @@ export function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented) return;
+      if (e.defaultPrevented || e.isComposing) return;
+      // Let native keyboard activation reach a focused control before canvas shortcuts.
+      if ((e.key === 'Enter' || e.key === ' ') && (e.target as HTMLElement)?.closest?.('button, a[href], summary')) return;
       let combo = eventToCombo(e);
       // "?" typed on a layout where it isn't Shift+/ (or reported without Shift) still means Shift+/
       if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey) combo = 'Shift+/';
