@@ -2,6 +2,8 @@
 
 Turn a saved Nodal drawing into a pin-by-pin wiring report and compare it with an earlier revision. Filter by net, page or part, then print the rows you need or export them as CSV. The portable download includes the readable HTML application and its MIT-licensed source. The existing Nodal editor remains free and works independently.
 
+**Free download.** If the tool saves you time, an optional €5 contribution supports development. All features and source are included for everyone, with no subscription.
+
 ## Start here
 
 1. Extract the archive and open `Nodal-Pro.html` in a recent desktop browser. The example uses Nodal’s 555 LED flasher. Search for `470` to see both pins of its output resistor.

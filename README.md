@@ -13,6 +13,8 @@ Nodal is a fast, good-looking schematic editor. It's one React + TypeScript code
 
 **Download:** [latest release](https://github.com/JPMarcelino/nodal/releases/latest). On Windows use the `-setup.exe`; on Linux use the `.AppImage` (`chmod +x`, then run it), `.deb` or `.rpm`.
 
+[**Nodal Pro · Pin schedule**](docs/Nodal-Pro.md) is a free offline companion. Compare two saves, review changed pins and export a filtered CSV or PDF. The suggested €5 contribution is optional. Build the standalone file with `npm run build:pro` after installing dependencies.
+
 ## Features
 
 ### Built-in symbol library (~240 parts)
