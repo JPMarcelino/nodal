@@ -7,44 +7,57 @@
 <title>Nodal Pro · Pin schedule</title>
 <style>
 *{box-sizing:border-box}
-body{margin:0;background:#f4f6f7;color:#142d37;font:15px/1.5 system-ui,sans-serif}
+body{margin:0;background:#f4f6f5;color:#182f2b;font:15px/1.5 system-ui,sans-serif}
 main,header{width:min(1360px,93%);margin:auto}
-header,.bar,nav,.files{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-header{padding:24px 0;font-weight:650;font-size:21px;letter-spacing:-.7px}
+header,.bar,nav,.files,.tools{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{padding:21px 0;font-weight:650;font-size:21px;letter-spacing:-.7px;border-bottom:1px solid #d5dfda}
 header span{color:#057164;font-weight:500}
 small{margin-left:auto;font-size:13px;font-weight:500;letter-spacing:0;color:#42605f}
+small:before{content:"";display:inline-block;width:7px;height:7px;border-radius:100%;margin-right:8px;background:#12806a}
 svg{color:#007165}
-.files{background:#fff;border:1px solid #d5dfe0;padding:16px;border-radius:12px;gap:16px}
-label.file{display:grid;gap:6px;flex:1;min-width:215px;font-weight:600}
-input,button,::file-selector-button{font:inherit;color:inherit}
-input[type=file]{font-size:13px;font-weight:400;width:100%;min-width:0}
-button,::file-selector-button,input[type=search]{border:1px solid #c6d1d4;background:white;border-radius:7px;padding:8px 13px;font-size:14px}
-button,::file-selector-button{cursor:pointer;font-weight:600}
-button:hover,::file-selector-button:hover{background:#e2f5ef}
-button:disabled,input:disabled{opacity:.55;cursor:default}
+.files{margin:22px 0 0;gap:10px}
+.file{position:relative;display:flex;align-items:center;gap:10px;overflow:hidden;padding:13px 15px;border:1px dashed #90aba1;border-radius:10px;flex:1;min-width:215px;background:#fff;font-size:14px;font-weight:550}
+.file:before{content:"+";font:22px/1 monospace;color:#007565}
+.file:has(:disabled){background:transparent;color:#586763;border-color:#c3ceca}
+.file:has(:enabled):hover{background:#e3f2eb}
+.file:focus-within,:focus-visible{outline:3px solid #128578;outline-offset:3px}
+.file input{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
+.file input:disabled{cursor:default}
+input,button{font:inherit;color:inherit;accent-color:#00675e}
+button,input[type=search]{border:1px solid #c6d1d4;background:white;border-radius:8px;padding:10px 15px;font-size:14px;max-width:100%}
+button{cursor:pointer;font-weight:600}
+button:hover{background:#e2f5ef}
+button:disabled,input[type=search]:disabled{opacity:.55;cursor:default}
 .primary{color:white;background:#00675e;border-color:#00675e}
 .primary:hover{background:#024740}
-.files button{align-self:flex-end}
-h1{font-size:clamp(23px,3vw,34px);line-height:1.15;letter-spacing:-1.1px;margin:32px 0 6px}
+h1{font-size:clamp(23px,3vw,34px);line-height:1.15;letter-spacing:-1.1px;margin:32px 0 6px;overflow-wrap:anywhere;font-weight:620}
 p{margin:5px 0;color:#516875;overflow-wrap:anywhere}
 nav{margin-left:auto}
-.bar{margin:22px 0 12px;gap:16px;font-size:14px}
+.bar{margin:25px 0 12px;gap:16px;font-size:14px}
+.bar label{cursor:pointer}
+.bar label:has(:disabled){display:none}
 #count{font-variant-numeric:tabular-nums;color:#385866}
-.scroll{overflow:auto;max-height:66vh;border:1px solid #d5dfe0;border-radius:10px;background:white}
-table{width:100%;border-spacing:0;text-align:left;font-size:14px}
+#search{width:265px}
+.scroll{overflow:auto;max-height:64vh;border:1px solid #d5dfe0;border-radius:11px;background:white}
+table{width:100%;border-spacing:0;text-align:left;font-size:14px;font-variant-numeric:tabular-nums}
 th,td{padding:10px 12px;border-bottom:1px solid #e8eded;vertical-align:top}
-th{position:sticky;top:0;background:#173643;color:white;font-size:12px;white-space:nowrap;letter-spacing:.3px;font-weight:550}
+th{position:sticky;top:0;background:#183c37;color:white;font-size:12px;white-space:nowrap;letter-spacing:.3px;font-weight:550}
 td{overflow-wrap:anywhere;min-width:60px}
 td:first-child{color:#00665d;font-weight:650}
-tr:nth-child(even){background:#f8fafb}
+tr:nth-child(even){background:#f8faf9}
 tr[data-change=Removed]{background:#ffefeb}
 tr[data-change=Added]{background:#e8f7f1}
 tr[data-change=Changed]{background:#fff7e2}
-tbody tr:hover{background:#e8f3f5}
+tbody tr:hover{background:#e8f3f0}
 footer{padding:14px 0 24px;font-size:13px}
 details{margin-top:12px;color:#516875}
 summary{cursor:pointer}
-pre{white-space:pre-wrap}
+pre{white-space:pre-wrap;overflow-wrap:anywhere}
+#empty{text-align:center;padding:24px}
+@media(max-width:720px){
+  header{font-size:18px;gap:8px}small{font-size:12px}.bar{gap:12px}
+  .file{flex-basis:100%}#search{width:100%}nav{margin-left:0}th,td{padding:9px}
+}
 @media print{
   @page{size:landscape;margin:12mm}
   body{background:white}
@@ -60,22 +73,22 @@ pre{white-space:pre-wrap}
 <body>
 <header>
 <svg width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.6" aria-hidden="true"><path d="M5 23V8l22 16V9"/><circle cx="5" cy="25" r="3"/><circle cx="27" cy="6" r="3"/></svg>
-<div>Nodal <span>Pro</span> &nbsp;·&nbsp; Pin schedule</div><small>Local files only · Offline</small>
+<div>Nodal <span>Pro</span> &nbsp;·&nbsp; Pin schedule</div><small>Files stay on this device</small>
 </header>
 <main>
 <section class="files">
-<label class="file">Current circuit<input id="current" type="file" accept=".nodal,.json"></label>
-<label class="file">Earlier revision (optional)<input id="baseline" type="file" accept=".nodal,.json" disabled></label>
-<button id="clear">Clear comparison</button><button id="reset">Reset</button>
+<label class="file">Open a circuit<input id="current" type="file" accept=".nodal,.json"></label>
+<label class="file">Compare with an earlier revision<input id="baseline" type="file" accept=".nodal,.json" disabled></label>
+<button id="clear" hidden>Clear comparison</button><button id="reset" hidden>Reset</button>
 </section>
 <h1 id="title" aria-live="polite"></h1><p id="detail"></p>
 <div class="bar">
 <input id="search" type="search" placeholder="Find a net, pin or part…" aria-label="Filter pins">
 <label><input id="changed" type="checkbox" disabled> Changes only</label>
-<span id="count" aria-live="polite"></span>
+<span id="count" role="status" aria-live="polite"></span>
 <nav><button id="print">Print / PDF</button><button id="csv" class="primary">Export CSV</button></nav>
 </div>
-<div class="scroll"><table id="pins" aria-label="Pin schedule"></table></div>
+<div class="scroll" tabindex="0" role="region" aria-label="Pin table"><table id="pins" aria-label="Pin schedule"></table><p id="empty" hidden>No pins match this filter. Try a net name or part number.</p></div>
 <footer>
 <p>Rows sharing a net are electrically connected in the drawing. Single pins may be intentional. DNP means do not populate.</p>
 <p>Exports include visible rows only. Review against the schematic before use. This report does not determine physical cable routes.</p>

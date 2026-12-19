@@ -32,6 +32,9 @@ function render() {
     for (const value of show(values(row))) tr.insertCell().textContent = value;
   }
   table.replaceChildren(head, body);
+  table.parentElement!.scrollTop = 0;
+  el('empty').hidden = !rows.length || visible.length > 0;
+  if (!el('empty').hidden) el('empty').textContent = term ? 'No matching pins. Try a different search.' : 'No pin changes found.';
   el('count').textContent = rows.length ? visible.length + ' of ' + rows.length + ' pins shown' : 'No component pins to display';
   for (const id of ['csv', 'print']) (el(id) as HTMLButtonElement).disabled = !visible.length;
 }
@@ -46,6 +49,8 @@ async function refresh() {
   const file = input('current').files?.[0];
   const base = input('baseline').files?.[0];
   input('baseline').disabled = !file;
+  el('clear').hidden = !base;
+  el('reset').hidden = !file;
   input('changed').checked = false;
   input('changed').disabled = !base;
   input('search').value = '';
@@ -59,7 +64,7 @@ async function refresh() {
     rows = report(doc, old);
     el('title').textContent = (file ? '' : 'Example · ') + doc.name;
     const label = (name: string, d: CircuitDoc) => name + (d.settings.revision ? ' · Rev ' + d.settings.revision : '');
-    el('detail').textContent = (file ? label(file.name, doc) : 'Open a saved .nodal file to replace this example.') +
+    el('detail').textContent = (file ? label(file.name, doc) : 'Try searching for 470 to find both pins of the resistor, or open your own .nodal file.') +
       (base && old ? ' compared with ' + label(base.name, old) + (old.id !== doc.id ? ' · Different document IDs. Recreated pins appear as additions and removals.' : '') : '');
     render();
   } catch (error) {
@@ -67,7 +72,7 @@ async function refresh() {
     rows = [];
     render();
     el('title').textContent = 'Could not read the circuit';
-    el('detail').textContent = error instanceof Error ? error.message : 'Choose a saved .nodal file.';
+    el('detail').textContent = error instanceof SyntaxError ? 'This file could not be read as JSON. Try a saved .nodal file.' : error instanceof Error ? error.message : 'Choose a saved .nodal file.';
   }
 }
 

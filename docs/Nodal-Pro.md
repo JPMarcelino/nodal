@@ -7,7 +7,7 @@ Turn a saved Nodal drawing into a pin-by-pin wiring report and compare it with a
 ## Start here
 
 1. Extract the archive and open `Nodal-Pro.html` in a recent desktop browser. The example uses Nodal’s 555 LED flasher. Search for `470` to see both pins of its output resistor.
-2. Select a saved `.nodal` circuit under **Current circuit**. To compare versions, select the previous save of the same drawing under **Earlier revision**.
+2. Select a saved `.nodal` circuit under **Open a circuit**. To compare versions, select the previous save of the same drawing under **Compare with an earlier revision**.
 3. Choose **Changes only** to show additions, removals and changed pin records. A removed row shows its old values. **Previous** identifies the fields that changed on surviving pins.
 4. Use **Export CSV** for a spreadsheet or **Print / PDF** for a paper copy or your browser’s Save as PDF option. Both include only the filtered rows. Clear filters for the full report.
 
