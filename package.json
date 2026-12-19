@@ -9,6 +9,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "build:web": "vite build",
+    "build:pro": "node scripts/build-pro.mjs",
     "build:mcp": "vite build -c vite.mcp.config.ts",
     "deploy:web": "bash scripts/deploy-web.sh",
     "typecheck": "tsc -b",

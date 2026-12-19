@@ -9,3 +9,4 @@ coverage
 tsconfig.tsbuildinfo
 .wrangler
 kicad-library
+dist-pro
