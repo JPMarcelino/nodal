@@ -4,12 +4,15 @@
   "description": "Relay for Nodal live collaboration (Cloudflare Worker + Durable Object). Only ever sees end-to-end encrypted data.",
   "type": "module",
   "scripts": {
+    "test": "node --test tests/*.mjs",
     "dev": "wrangler dev --port 8788",
     "deploy": "wrangler deploy",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261006.1",
+    "esbuild": "0.28.2",
+    "miniflare": "5.20261006.1-alpha",
     "typescript": "~5.6.3",
     "wrangler": "^4.149.0"
   }

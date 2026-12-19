@@ -1,3 +1,4 @@
+import { PinSchedule } from './PinSchedule';
 import { CircleHelp, ClipboardPaste, Copy, Cpu, Download, Eye, FileCode2, FileImage, FileJson, FileSpreadsheet, FileText, Files, Film, FolderUp, History, Layers3, LayoutGrid, LayoutTemplate, Pencil, Printer, RotateCcw, Search, Shapes, Share2, Spline, Users, Wrench, X, type LucideIcon } from 'lucide-react';
 import { isValidElement, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { SymbolPreview } from '../canvas/SymbolGraphic';
@@ -914,6 +915,8 @@ export function ExportDialog() {
       </span>
     </button>
   );
+  const [pins, setPins] = useState(false);
+  if (pins) return <Modal title="Pin schedule" onClose={done} width={1100}><PinSchedule doc={doc} onBack={() => setPins(false)} /></Modal>;
   const image = format !== 'dxf';
   return (
     <Modal title="Export" onClose={done} width={780} className="export-modal">
@@ -1012,6 +1015,10 @@ export function ExportDialog() {
           <Item icon={<Film size={18} />} title="Video" desc="Your presentation frames as MP4 / WebM" onClick={() => set({ dialog: 'video' })} />
           <Item icon={<FileText size={18} />} title="SPICE netlist" desc="Simulate in LTspice / ngspice" onClick={() => doExport('spice', { ids })} />
           <Item icon={<FileText size={18} />} title="KiCad netlist" desc="Parts, footprints and nets for PCB layout" onClick={() => doExport('kicad', { ids })} />
+          {!ids && <button className="export-card" onClick={() => setPins(true)}>
+            <span className="export-icon"><FileSpreadsheet size={18} /></span>
+            <span><b>Pin schedule</b><small>Compare revisions, print or save CSV</small></span>
+          </button>}
           <Item icon={<FileSpreadsheet size={18} />} title="Bill of materials" desc="CSV with footprints, part numbers, DNP" onClick={() => doExport('bom', { ids })} />
           <Item icon={<FileJson size={18} />} title="JSON" desc="Full circuit data for scripts & tools" onClick={() => doExport('json', { ids })} />
           {ids && <Item icon={<LayoutTemplate size={18} />} title="Template" desc="The selection as a reusable block for Import" onClick={() => exportTemplateFile(ids)} />}

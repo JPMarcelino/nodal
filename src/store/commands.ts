@@ -50,7 +50,7 @@ export const COMMANDS: Command[] = [
   { id: 'edit.copyStyle', label: 'Copy style', category: 'Edit', keys: ['Mod+Alt+Shift+C'], run: () => copyStyle() },
   { id: 'edit.pasteStyle', label: 'Paste style onto the selection', category: 'Edit', keys: ['Mod+Alt+Shift+V'], run: () => pasteStyle() },
   // every export goes through the Export dialog, which previews it (images, data, templates, libraries, video)
-  { id: 'file.export', label: 'Export…', category: 'File', keys: ['Mod+E', 'Mod+Shift+E'], run: () => openExport(), keywords: 'png svg image pdf print dxf cad spice kicad netlist bom csv json template library video area' },
+  { id: 'file.export', label: 'Export…', category: 'File', keys: ['Mod+E', 'Mod+Shift+E'], run: () => openExport(), keywords: 'png svg image pdf print dxf cad spice kicad netlist bom pin schedule csv json template library video area' },
   { id: 'file.copySvg', label: 'Copy selection as SVG', category: 'File', keys: ['Mod+Alt+C'], run: copyAsSvg },
   { id: 'file.copyPng', label: 'Copy selection as image (PNG)', category: 'File', keys: ['Mod+Alt+Shift+P'], run: copyAsPng },
   { id: 'file.exportSelection', label: 'Export selection…', category: 'File', keys: ['Mod+Alt+E'], run: () => exportSelection(), when: hasSel },

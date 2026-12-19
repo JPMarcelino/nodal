@@ -9708,3 +9708,22 @@ button.crumb:hover {
     height: 220px !important;
   }
 }
+
+.pin-sheet { display:grid; grid-template-columns:minmax(0,1fr); gap:14px; min-width:0; overflow-wrap:anywhere; }
+.pin-tools { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+.pin-tools .input { width:min(270px,100%); }
+.pin-scroll { overflow:auto; max-height:50vh; border:1px solid var(--border); border-radius:10px; }
+.pin-scroll table,.pin-print table { width:100%; border-spacing:0; text-align:left; font-variant-numeric:tabular-nums; }
+.pin-scroll :is(td,th) { padding:9px 12px; min-width:80px; border-bottom:1px solid var(--border); }
+.pin-scroll th { position:sticky; top:0; background:var(--panel); white-space:nowrap; }
+.pin-scroll td:first-child { color:var(--accent); font-weight:600; }
+.pin-scroll tbody tr:hover { background:var(--panel); }
+@media print {
+  .pin-print { color:black; font:9pt sans-serif; overflow-wrap:anywhere; }
+  .pin-print :is(td,th) { padding:4px; border-bottom:1px solid #ccc; }
+  .pin-print tr { break-inside:avoid; }
+}
+.live-limit { border-left:2px solid var(--accent); padding:0 12px; font-size:13px; line-height:1.55; }
+.live-limit p { margin:0 0 5px; }
+.live-limit a { color:var(--accent); }
+.live-limit summary { cursor:pointer; margin:5px 0; }

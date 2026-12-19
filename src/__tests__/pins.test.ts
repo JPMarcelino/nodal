@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { createDoc, makeComponent } from '../model/doc';
 import { addPage } from '../model/pages';
 import { sampleDoc } from '../model/sample';
-import { csv, report } from '../pro/report';
+import { csv, report } from '../io/pins';
 
 it('includes every physical pin once and does not change the circuit', () => {
   const doc = sampleDoc();

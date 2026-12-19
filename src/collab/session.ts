@@ -62,6 +62,7 @@ export interface Me {
 export interface CollabState {
   status: 'off' | 'connecting' | 'live' | 'reconnecting';
   link: string | null;
+  limit?: { retryAt: number; billing: boolean };
   me: Me;
   peers: Record<string, Peer>;
   /** Peer whose viewport this client mirrors. */
@@ -187,12 +188,59 @@ export function parseLink(text: string): { room: string; key: string } | null {
   return m ? { room: m[1], key: m[2] } : null;
 }
 
+// Only a subscriber who has already hit a limit may opt in. Never persist the key,
+// include it in a link, or send it to peers. An ordinary session needs no HTTP call.
+let memberKey = '';
+export const subscriptionUrl = /^https:\/\/[a-z0-9.-]+\/subscribe$/.test(import.meta.env.VITE_SUBSCRIPTION_URL ?? '')
+  ? import.meta.env.VITE_SUBSCRIPTION_URL as string : '';
+
+export async function useSharingKey(value: string) {
+  if (!C().limit?.billing || !subscriptionUrl || !/^[A-Za-z0-9_-]{43}$/.test(value) || !COLLAB_URL.startsWith('wss://'))
+    throw new Error('Please check your sharing key.');
+  memberKey = value;
+  return startSession();
+}
+
+async function reserve(r: string, token: string) {
+  if (!memberKey) return;
+  let response: Response;
+  try {
+    response = await fetch(COLLAB_URL.replace(/^wss:/, 'https:') + '/permit/' + r, {
+      method: 'POST', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer',
+      headers: { Authorization: 'Bearer ' + memberKey }, body: token, signal: AbortSignal.timeout(7000),
+    });
+  } catch {
+    memberKey = '';
+    throw new Error('Couldn’t check your subscription. Try again or use free sharing.');
+  }
+  if (response.status === 204) return;
+  memberKey = '';
+  if (response.status === 429) throw new Error('Please wait a minute before starting another session.');
+  if (response.status === 401 || response.status === 403) throw new Error('We couldn’t find active sharing for that key.');
+  throw new Error('Couldn’t check your subscription. Try again or use free sharing.');
+}
+
+/** Resolve only once the relay has accepted this room. Never copy a refused link. */
+export function accepted(link: string): Promise<boolean> {
+  const ready = () => C().link !== link || C().status === 'live';
+  if (ready()) return Promise.resolve(C().link === link);
+  return new Promise(resolve => {
+    const stop = useCollab.subscribe(() => {
+      if (!ready()) return;
+      stop();
+      resolve(C().link === link);
+    });
+  });
+}
+
 /** Opens a new room with the current circuit and returns its share link. */
 export async function startSession(): Promise<string> {
   if (!COLLAB_ENABLED) throw new Error('Live sessions are turned off in this build');
   const r = randomId(12);
   const k = newRoomKey();
-  rememberToken(r, randomId(24));
+  const token = randomId(24);
+  await reserve(r, token);
+  rememberToken(r, token);
   await connect(r, k, false);
   return linkFor(r, k);
 }
@@ -306,7 +354,7 @@ async function connect(r: string, k: string, guest: boolean) {
   }
   pauseAutosave(true);
   const link = linkFor(r, k);
-  setC({ status: 'connecting', link, peers: {}, following: null });
+  setC({ status: 'connecting', limit: undefined, link, peers: {}, following: null });
   if (!isDesktop()) history.replaceState(null, '', `#room=${r},${k}`);
   openSocket();
 }
@@ -318,6 +366,15 @@ function openSocket() {
     if (sock !== ws || typeof e.data !== 'string') return;
     const msg = JSON.parse(e.data);
     // handled at once: the relay closes the socket right after, and that mustn't look like a dropped connection
+    if (msg.t === 'limit' && !connectedOnce && !awaitingRoom && editToken) {
+      forgetToken(room);
+      shutdown();
+      const retryAt = Number(msg.retryAt);
+      if (Number.isFinite(retryAt) && retryAt > Date.now() && retryAt < Date.now() + 2 * 86400000)
+        setC({ limit: { retryAt, billing: msg.billing === true } });
+      else toast('Please try sharing again later.', 'info');
+      return;
+    }
     if (msg.t === 'ended') return roomEnded();
     inbox = inbox.then(() => handle(msg)).catch((err) => console.warn('[collab]', err));
   };

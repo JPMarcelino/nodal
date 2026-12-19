@@ -13,7 +13,11 @@ Nodal is a fast, good-looking schematic editor. It's one React + TypeScript code
 
 **Download:** [latest release](https://github.com/JPMarcelino/nodal/releases/latest). On Windows use the `-setup.exe`; on Linux use the `.AppImage` (`chmod +x`, then run it), `.deb` or `.rpm`.
 
-[**Nodal Pro · Pin schedule**](docs/Nodal-Pro.md) is a free offline companion. Compare two saves, review changed pins and export a filtered CSV or PDF. The suggested €5 contribution is optional. Build the standalone file with `npm run build:pro` after installing dependencies.
+**[Pin schedule](docs/Pin-schedule.md)** is built into File → Export. Compare two saves, review changed connections and export a filtered CSV or PDF. It works offline.
+
+<!-- optional-coffee -->
+If Nodal helps you, thank you for using it. Sharing it with someone who could use it is always appreciated.
+<!-- /optional-coffee -->
 
 ## Features
 
@@ -70,10 +74,10 @@ Your symbols are kept in *My symbols*. Every circuit file also stores a copy of 
 - Everyone's **cursor and name** are shown live, along with what they have selected. Pick your own name and colour in the Share dialog.
 - The avatars in the top bar show who is here. **Click someone's avatar to follow their view**; panning or zooming yourself stops following.
 - The session is **end-to-end encrypted**. The key is in the part of the link after `#`, which never reaches the server, so only people with the link can read the circuit. The room keeps an encrypted copy, so if you drop out or close the tab the link keeps working and you can pick up editing from the same browser.
-- **Leaving ends the session.** When you click **End session** (you're asked to confirm), everyone watching is disconnected, the link stops working and the stored copy is deleted. A room you don't end is deleted 24 hours after its last edit.
+- **Leaving ends the session.** When you click **End session** (you're asked to confirm), everyone watching is disconnected, the link stops working and the stored copy is deleted. If you close the tab, an unattended room expires on its next 24-hour cleanup check. A connected room can stay open longer.
 - In the desktop app, paste a session link into *Share → Join*.
 
-The relay is a small Cloudflare Worker in [`collab-server/`](collab-server).
+You can draw, export, share files and join live sessions without an account. The hosted relay can limit **new** rooms to five per shared network in a rolling 24 hours. If that happens, Nodal shows when you can start again. Joining and reconnecting still work. You can also [run your own relay](collab-server) without this limit.
 
 You can also share without a live session. Open **File → Share & collaborate…** to:
 - **Share your whole symbol library** as copy-paste text or a `.json` file, and import someone else's (imports *merge*, never overwrite).
@@ -234,7 +238,8 @@ Nodal is built so circuits can stay on your machine.
 - **Your circuits stay local.** Autosave, version history and your symbol library live in the browser's storage on this device (or in files you save, in the desktop app). Nothing is uploaded unless you start a live session.
 - **What does go over the network,** and only when you use it:
   - *KiCad library:* the web app reads the part index and the symbols you open from its own site. The desktop app reads them from `jpmarcelino.github.io` (only which symbols you browse is visible there, never your circuit).
-  - *Live sessions:* only when you click **Start live session** or open a session link. The circuit is end-to-end encrypted (AES-GCM with a random 128-bit key per room, kept in the link's `#fragment`, which browsers never send to a server). The relay only stores and forwards ciphertext. Share links are view-only, enforced by the relay. A room is deleted when the host ends it, or 24 hours after its last edit.
+  - *Live sessions:* only when you click **Start live session** or open a session link. The circuit is end-to-end encrypted (AES-GCM with a random 128-bit key per room, kept in the link's `#fragment`, which browsers never send to a server). The relay stores the encrypted drawing and a hash of the host’s edit token. Share links are view-only. Ending the session removes the drawing and leaves a closed-room marker for 24 hours. While a connection stays open, cleanup is deferred.
+  - *Hosted limits:* Cloudflare receives the connection address. When limits are enabled, the relay groups starts by public IPv4 address or IPv6 /64. It keeps start times under a network-derived identifier for up to 24 hours after the last accepted start. People on the same office or home network can share a limit. Self-hosted relays have metering off by default.
   - *Add-library links:* a `#addLibrary=` link downloads that one file after you confirm; symbols are rebuilt from plain fields, so nothing in it can run.
   - *AI agent link:* off unless you turn it on, and it only ever connects to a bridge **on this computer** (`ws://127.0.0.1` / `localhost`). The bridge listens on 127.0.0.1 only, needs a token for every call, and refuses requests from other websites.
 - **Content-Security-Policy:** the built app runs only its own scripts and can't load plugins. Nothing injected through a file, symbol or link can run code.

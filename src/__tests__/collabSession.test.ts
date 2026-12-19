@@ -98,6 +98,7 @@ let nextPeer = 1;
 let droppedEdits = 0;
 
 class FakeSocket {
+  static refusedUntil = 0;
   static OPEN = 1;
   static CONNECTING = 0;
   static CLOSING = 2;
@@ -112,6 +113,12 @@ class FakeSocket {
     const m = String(url).match(/\/room\/([A-Za-z0-9_-]{8,64})/);
     this.room = m ? m[1] : 'bad-room';
     connectLog.push({ room: this.room, at: Date.now() });
+    if (FakeSocket.refusedUntil) {
+      const retryAt = FakeSocket.refusedUntil;
+      FakeSocket.refusedUntil = 0;
+      setTimeout(() => this.onmessage?.({ data: JSON.stringify({ t: 'limit', retryAt, billing: false }) }), 0);
+      return;
+    }
     if (dropRooms.has(this.room)) {
       // simulate an unreachable server: the socket dies before init arrives
       this.readyState = FakeSocket.CLOSED;
@@ -264,6 +271,22 @@ afterAll(async () => {
 /* ------------------------------------------------------------------ */
 
 describe('session orchestration (fake relay)', () => {
+  it('leaves the drawing intact and never accepts a refused room link', async () => {
+    const { store, session } = await person();
+    const before = store.S().doc;
+    const retryAt = Date.now() + 60000;
+    FakeSocket.refusedUntil = retryAt;
+    const link = await session.startSession();
+    expect(await session.accepted(link)).toBe(false);
+    expect(session.useCollab.getState()).toMatchObject({ status: 'off', link: null, limit: { retryAt, billing: false } });
+    expect(store.S().doc).toBe(before);
+    expect(store.S().viewOnly).toBe(false);
+    expect(mem.get('nodal.collab.owned') ?? '').not.toContain(session.parseLink(link)!.room);
+    await expect(session.useSharingKey('a'.repeat(43))).rejects.toThrow();
+    expect(await session.accepted(await session.startSession())).toBe(true);
+    expect(session.useCollab.getState().limit).toBeUndefined();
+  });
+
   it('keeps the saved display name when only its stored colour is invalid', async () => {
     mem.set('nodal.collab.me', JSON.stringify({ name: 'Ada Lovelace', color: 'url(https://attacker.example/beacon)' }));
     try {

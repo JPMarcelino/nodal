@@ -10,3 +10,13 @@ class_name = "Room"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Room"]
+
+# Self-hosted relays have no commercial limits. Set MANAGED_LIMITS to "on"
+# only on the hosted deployment. Do not configure billing until approved.
+[[durable_objects.bindings]]
+name = "LIMITS"
+class_name = "WindowCounter"
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["WindowCounter"]

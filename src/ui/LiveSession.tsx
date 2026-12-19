@@ -1,6 +1,6 @@
 import { Copy, CopyPlus, LogIn, LogOut, Radio } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { COLLAB_ENABLED, PEER_COLORS, isHost, joinSession, leaveSession, parseLink, setMyColor, setMyName, startSession, useCollab } from '../collab/session';
+import { accepted, subscriptionUrl, useSharingKey, COLLAB_ENABLED, PEER_COLORS, isHost, joinSession, leaveSession, parseLink, setMyColor, setMyName, startSession, useCollab } from '../collab/session';
 import { toast, useStore } from '../store/store';
 import { ask } from './Ask';
 
@@ -33,6 +33,13 @@ async function copyLink(link: string) {
 
 /** Top of the Share dialog: start, join or manage a live session. */
 export function LiveSession() {
+  const limit = useCollab(s => s.limit);
+  const [key, setKey] = useState('');
+  useEffect(() => {
+    if (!limit) return;
+    const id = setTimeout(() => useCollab.setState({ limit: undefined }), Math.max(0, limit.retryAt - Date.now()));
+    return () => clearTimeout(id);
+  }, [limit]);
   const status = useCollab((s) => s.status);
   const link = useCollab((s) => s.link);
   const me = useCollab((s) => s.me);
@@ -60,11 +67,14 @@ export function LiveSession() {
     setPaste('');
   };
 
-  const start = async () => {
+  const start = async (unlock = false) => {
     setBusy(true);
     try {
-      const l = await startSession();
-      await copyLink(l);
+      const l = await (unlock ? useSharingKey(key.trim()) : startSession());
+      setKey('');
+      if (await accepted(l)) await copyLink(l);
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Couldn’t start a live session.', 'error');
     } finally {
       setBusy(false);
     }
@@ -103,9 +113,24 @@ export function LiveSession() {
 
       {status === 'off' ? (
         <div className="live-actions">
-          <button className="primary-btn" disabled={busy} onClick={start}>
+          <button className="primary-btn" disabled={busy} onClick={() => start()}>
             <Radio size={14} /> Start live session
           </button>
+          {limit && limit.retryAt > Date.now() && <div className="live-limit">
+            <p role="status">Five live sessions have started on this network in the last 24 hours.
+              You can start another for free {new Date(limit.retryAt).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}.
+              You can still join a session or send a saved drawing.</p>
+            {limit.billing && subscriptionUrl && <>
+              <a href={subscriptionUrl} target="_blank" rel="noopener noreferrer">Need more? Host without a daily limit for €2.99/month</a>
+              <details><summary>Already subscribed?</summary>
+                <div className="row-gap">
+                  <input type="password" autoComplete="off" className="input" placeholder="Sharing key" aria-label="Sharing key" value={key} onChange={e => setKey(e.target.value)} />
+                  <button className="secondary-btn" disabled={!key.trim() || busy} onClick={() => start(true)}>Use key</button>
+                </div>
+                <span className="muted small">The key stays in memory until you reload or close Nodal.</span>
+              </details>
+            </>}
+          </div>}
           <div className="row-gap live-join">
             <input
               className="input mono"
@@ -114,11 +139,13 @@ export function LiveSession() {
               onChange={(e) => setPaste(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && doJoin()}
             />
-            <button className="secondary-btn" disabled={!parseLink(paste)} onClick={doJoin}>
+            <button className="secondary-btn" disabled={busy || !parseLink(paste)} onClick={doJoin}>
               <LogIn size={14} /> Join
             </button>
           </div>
         </div>
+      ) : status === 'connecting' ? (
+        <div className="row-gap"><span role="status">Connecting…</span><button className="secondary-btn" onClick={() => leaveSession()}>Cancel</button></div>
       ) : (
         <div className="live-actions">
           <div className="row-gap">

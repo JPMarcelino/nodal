@@ -90,7 +90,17 @@ export interface Bucket {
  * room. Returns whether this message may go out; mutates `b`.
  */
 export function takePresence(b: Bucket, now: number): boolean {
-  b.tokens = Math.min(PRESENCE_BURST, b.tokens + ((now - b.at) / 1000) * PRESENCE_PER_SEC);
+  return take(b, now, PRESENCE_BURST, PRESENCE_PER_SEC);
+}
+
+// The client saves after 1.5 s of inactivity, every 8 s during edits, and on exit.
+export const SAVE_BURST = 8;
+export function takeSave(b: Bucket, now: number): boolean {
+  return take(b, now, SAVE_BURST, 1);
+}
+
+function take(b: Bucket, now: number, burst: number, perSecond: number) {
+  b.tokens = Math.min(burst, b.tokens + ((now - b.at) / 1000) * perSecond);
   b.at = now;
   if (b.tokens < 1) return false;
   b.tokens -= 1;
