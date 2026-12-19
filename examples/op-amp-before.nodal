@@ -1,0 +1,363 @@
+{
+  "format": "nodal",
+  "version": 1,
+  "id": "dmxut1zxb131w8",
+  "name": "Op-amp gain",
+  "settings": {
+    "grid": 10,
+    "showGrid": true,
+    "snap": true,
+    "wire": {
+      "color": "#000000",
+      "width": 2,
+      "radius": 5,
+      "dash": "solid"
+    },
+    "hops": "arc",
+    "hopSize": 5,
+    "junctionSize": 4,
+    "componentColor": "",
+    "labelColor": "",
+    "background": "",
+    "titleBlock": false,
+    "author": "",
+    "revision": "A",
+    "hideRefs": false,
+    "hideValues": false
+  },
+  "items": {
+    "cmxut1zxf2oeiv": {
+      "id": "cmxut1zxf2oeiv",
+      "type": "component",
+      "symbol": "opamp",
+      "x": 300,
+      "y": 200,
+      "rot": 0,
+      "flipX": false,
+      "ref": "U1",
+      "value": "LM358",
+      "props": {
+        "supply": "±15V",
+        "gbw": "1MHz"
+      },
+      "showRef": true,
+      "showValue": true
+    },
+    "cmxut1zxh33txa": {
+      "id": "cmxut1zxh33txa",
+      "type": "component",
+      "symbol": "resistor",
+      "x": 140,
+      "y": 180,
+      "rot": 0,
+      "flipX": false,
+      "ref": "Rg",
+      "value": "2kΩ",
+      "props": {
+        "power_rating": "0.25W",
+        "tolerance": "±5%",
+        "package": "0805"
+      },
+      "showRef": true,
+      "showValue": true
+    },
+    "cmxut1zxi4319t": {
+      "id": "cmxut1zxi4319t",
+      "type": "component",
+      "symbol": "resistor",
+      "x": 300,
+      "y": 30,
+      "rot": 0,
+      "flipX": false,
+      "ref": "Rf",
+      "value": "20kΩ",
+      "props": {
+        "power_rating": "0.25W",
+        "tolerance": "±5%",
+        "package": "0805"
+      },
+      "showRef": true,
+      "showValue": true
+    },
+    "cmxut1zxi6sfp0": {
+      "id": "cmxut1zxi6sfp0",
+      "type": "component",
+      "symbol": "gnd",
+      "x": 100,
+      "y": 240,
+      "rot": 0,
+      "flipX": false,
+      "ref": "#PWR1",
+      "autoRef": true,
+      "value": "GND",
+      "props": {},
+      "showRef": false,
+      "showValue": false
+    },
+    "wmxut1zxk70sek": {
+      "id": "wmxut1zxk70sek",
+      "type": "wire",
+      "a": {
+        "kind": "port",
+        "comp": "cmxut1zxh33txa",
+        "port": "1"
+      },
+      "b": {
+        "kind": "port",
+        "comp": "cmxut1zxi6sfp0",
+        "port": "GND"
+      },
+      "pts": [],
+      "style": {
+        "color": "#66caba"
+      }
+    },
+    "wmxut1zxm8khha": {
+      "id": "wmxut1zxm8khha",
+      "type": "wire",
+      "a": {
+        "kind": "port",
+        "comp": "cmxut1zxh33txa",
+        "port": "2"
+      },
+      "b": {
+        "kind": "junction",
+        "id": "jmxut1zxo9by15"
+      },
+      "pts": [],
+      "style": {
+        "color": "#66caba"
+      }
+    },
+    "jmxut1zxo9by15": {
+      "id": "jmxut1zxo9by15",
+      "type": "junction",
+      "x": 220,
+      "y": 180
+    },
+    "wmxut1zxoa80za": {
+      "id": "wmxut1zxoa80za",
+      "type": "wire",
+      "a": {
+        "kind": "junction",
+        "id": "jmxut1zxo9by15"
+      },
+      "b": {
+        "kind": "port",
+        "comp": "cmxut1zxf2oeiv",
+        "port": "-"
+      },
+      "pts": [],
+      "style": {
+        "color": "#66caba"
+      }
+    },
+    "wmxut1zxobes85": {
+      "id": "wmxut1zxobes85",
+      "type": "wire",
+      "a": {
+        "kind": "junction",
+        "id": "jmxut1zxo9by15"
+      },
+      "b": {
+        "kind": "port",
+        "comp": "cmxut1zxi4319t",
+        "port": "1"
+      },
+      "pts": [
+        {
+          "x": 220,
+          "y": 30
+        }
+      ],
+      "style": {
+        "color": "#66caba"
+      }
+    },
+    "wmxut1zxpckern": {
+      "id": "wmxut1zxpckern",
+      "type": "wire",
+      "a": {
+        "kind": "port",
+        "comp": "cmxut1zxi4319t",
+        "port": "2"
+      },
+      "b": {
+        "kind": "junction",
+        "id": "jmxut1zxvfqpj4"
+      },
+      "pts": [
+        {
+          "x": 400,
+          "y": 30
+        }
+      ],
+      "style": {
+        "color": "#66caba"
+      }
+    },
+    "wmxut1zxrdkcrl": {
+      "id": "wmxut1zxrdkcrl",
+      "type": "wire",
+      "a": {
+        "kind": "free",
+        "x": 150,
+        "y": 220
+      },
+      "b": {
+        "kind": "port",
+        "comp": "cmxut1zxf2oeiv",
+        "port": "+"
+      },
+      "pts": [],
+      "label": "Vin",
+      "style": {
+        "color": "#f7b76c"
+      }
+    },
+    "wmxut1zxsers24": {
+      "id": "wmxut1zxsers24",
+      "type": "wire",
+      "a": {
+        "kind": "port",
+        "comp": "cmxut1zxf2oeiv",
+        "port": "OUT"
+      },
+      "b": {
+        "kind": "junction",
+        "id": "jmxut1zxvfqpj4"
+      },
+      "pts": [],
+      "label": "Out",
+      "style": {
+        "color": "#80afff"
+      }
+    },
+    "jmxut1zxvfqpj4": {
+      "id": "jmxut1zxvfqpj4",
+      "type": "junction",
+      "x": 400,
+      "y": 200
+    },
+    "wmxut1zxvg33am": {
+      "id": "wmxut1zxvg33am",
+      "type": "wire",
+      "a": {
+        "kind": "junction",
+        "id": "jmxut1zxvfqpj4"
+      },
+      "b": {
+        "kind": "free",
+        "x": 480,
+        "y": 200
+      },
+      "pts": [],
+      "style": {
+        "color": "#80afff"
+      }
+    },
+    "cmxut1zxxiwuus": {
+      "id": "cmxut1zxxiwuus",
+      "type": "component",
+      "symbol": "vcc",
+      "x": 300,
+      "y": 120,
+      "rot": 0,
+      "flipX": false,
+      "ref": "#PWR2",
+      "autoRef": true,
+      "value": "+15V",
+      "props": {},
+      "showRef": false,
+      "showValue": true
+    },
+    "wmxut1zy1jzuhh": {
+      "id": "wmxut1zy1jzuhh",
+      "type": "wire",
+      "a": {
+        "kind": "port",
+        "comp": "cmxut1zxf2oeiv",
+        "port": "V+"
+      },
+      "b": {
+        "kind": "port",
+        "comp": "cmxut1zxxiwuus",
+        "port": "VCC"
+      },
+      "pts": [],
+      "style": {
+        "color": "#66caba"
+      }
+    },
+    "cmxut1zy2ldhf8": {
+      "id": "cmxut1zy2ldhf8",
+      "type": "component",
+      "symbol": "vee",
+      "x": 300,
+      "y": 280,
+      "rot": 0,
+      "flipX": false,
+      "ref": "#PWR3",
+      "autoRef": true,
+      "value": "−15V",
+      "props": {},
+      "showRef": false,
+      "showValue": true
+    },
+    "wmxut1zy3mwxpx": {
+      "id": "wmxut1zy3mwxpx",
+      "type": "wire",
+      "a": {
+        "kind": "port",
+        "comp": "cmxut1zxf2oeiv",
+        "port": "V-"
+      },
+      "b": {
+        "kind": "port",
+        "comp": "cmxut1zy2ldhf8",
+        "port": "VEE"
+      },
+      "pts": [],
+      "style": {
+        "color": "#66caba"
+      }
+    },
+    "smxut1zy4namjq": {
+      "id": "smxut1zy4namjq",
+      "type": "shape",
+      "kind": "text",
+      "x": 118,
+      "y": 292,
+      "w": 180,
+      "h": 48,
+      "stroke": "none",
+      "strokeWidth": 0,
+      "fill": "none",
+      "fillOpacity": 0,
+      "dash": "solid",
+      "radius": 0,
+      "fontSize": 17,
+      "text": "$A_v = 1 + \\frac{R_f}{R_g} = 11$"
+    },
+    "sfeedback": {
+      "type": "shape",
+      "kind": "zone",
+      "id": "sfeedback",
+      "x": 190,
+      "y": -20,
+      "w": 240,
+      "h": 88,
+      "stroke": "#88aef8",
+      "fill": "#88aef8",
+      "strokeWidth": 1,
+      "fillOpacity": 0.11,
+      "radius": 8,
+      "dash": "solid",
+      "text": "Feedback",
+      "fontSize": 12,
+      "z": -1
+    }
+  },
+  "groups": {},
+  "symbols": {}
+}
