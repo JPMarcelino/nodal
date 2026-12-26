@@ -27,7 +27,7 @@ import {
   insertFragment,
   restackItems,
   rotateItems,
-  routeWireAround,
+  rerouteSelection,
   translateItems,
   turnPivot,
   ungroupItems,
@@ -669,19 +669,11 @@ export function rerouteWires() {
   const wires = S().selection.filter((id) => vdoc().items[id]?.type === 'wire');
   const ids = wires.filter((id) => !vdoc().items[id]?.locked);
   if (!ids.length) return toast(wires.length ? 'Locked wires can’t be re-routed' : 'Select wires to re-route');
-  // square runs around parts and other wires; with no clean route, a plain elbow as before
+  let unchanged = 0;
   mutate((d) => {
-    const pending = new Set(ids);
-    for (const id of ids) {
-      const w = d.items[id];
-      pending.delete(id);
-      if (w?.type !== 'wire') continue;
-      if (!routeWireAround(d as CircuitDoc, w as Extract<Item, { type: 'wire' }>, pending)) {
-        w.pts = [];
-        delete w.routing;
-      }
-    }
+    unchanged = rerouteSelection(d as CircuitDoc, ids).length;
   });
+  if (unchanged) toast(unchanged === 1 ? 'No new route found for one wire. Kept its path.' : `Kept the paths of ${unchanged} wires with no new route.`);
 }
 
 export function annotateAll() {

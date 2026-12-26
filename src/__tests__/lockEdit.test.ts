@@ -159,3 +159,15 @@ describe('lock-aware edits', () => {
     expect(doc.items[locked.id].z).toBe(1);
   });
 });
+
+it('re-routing a closed loop leaves its label and bends intact', async () => {
+  const { S, A, set } = await setup();
+  const doc = createDoc();
+  const loop: WireItem = { type: 'wire', id: 'loop', label: 'TEST',
+    a: { kind: 'free', x: 0, y: 0 }, b: { kind: 'free', x: 0, y: 0 },
+    pts: [{ x: 80, y: 0 }, { x: 80, y: 40 }, { x: 0, y: 40 }] };
+  doc.items.loop = loop;
+  set({ doc, selection: ['loop'] });
+  A.rerouteWires();
+  expect(S().doc.items.loop).toEqual(loop);
+});

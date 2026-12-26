@@ -157,6 +157,10 @@ export function solderTouch(doc: CircuitDoc, wireId: string, end: 'a' | 'b', tar
     case 'end': {
       const o = doc.items[target.wire];
       if (!o || o.type !== 'wire') return false;
+      // A prior touch in the batch may already have joined or split this end.
+      // Let the next pass find its new junction instead of overwriting it.
+      const other = o[target.end];
+      if (other.kind !== 'free' || !eq(other, pt)) return false;
       const jid = uid('j');
       doc.items[jid] = { id: jid, type: 'junction', x: pt.x, y: pt.y, group: w.group };
       o.pts = wirePolyline(doc, o).slice(1, -1);
@@ -396,7 +400,7 @@ export function foldJunctionsAtPins(doc: CircuitDoc, touched?: Set<string>, only
 }
 
 /** Removes orphan junctions and merges junctions that only join two wires. */
-export function cleanup(doc: CircuitDoc) {
+export function cleanup(doc: CircuitDoc, onMerge?: (removed: string, kept: string) => void) {
   // dots an edit stacked on one another, and a real branch left on a pin, are one connection
   fuseCoincidentJunctions(doc);
   foldJunctionsAtPins(doc);
@@ -436,7 +440,10 @@ export function cleanup(doc: CircuitDoc) {
         changed = true;
       } else if (ends === 2 && ws.length === 2) {
         // two wires simply continuing through: join them into one (when nothing is lost by it)
-        if (mergeAtJunction(doc, it.id, ws[0], ws[1])) changed = true;
+        if (mergeAtJunction(doc, it.id, ws[0], ws[1])) {
+          onMerge?.(ws[1], ws[0]);
+          changed = true;
+        }
       } else if (ends <= 2) {
         // a dangling junction, or a single loop closing on itself, becomes free wire ends
         const w = doc.items[ws[0]] as WireItem;
@@ -957,16 +964,41 @@ function transformWires(base: CircuitDoc, doc: CircuitDoc, ids: Set<string>, map
  * the ends on their pins follow, the bends next to them slide along, and a
  * wire left running through a turned part is routed around it.
  */
-export function followParts(base: CircuitDoc, doc: CircuitDoc, ids: Set<string>, reroute = true, force = false) {
-  const changed = new Set(
-    [...ids].filter((id) => {
-      const b = base.items[id];
-      const it = doc.items[id];
-      // `force`: the parts' symbol drawing itself changed (pins moved under the same symbol id)
-      return b?.type === 'component' && it?.type === 'component' && (force || b.x !== it.x || b.y !== it.y || b.rot !== it.rot || !!b.flipX !== !!it.flipX || (b.scale ?? 1) !== (it.scale ?? 1) || b.symbol !== it.symbol);
-    }),
-  );
+export function followParts(base: CircuitDoc, doc: CircuitDoc, ids: Set<string>, reroute = true, renamed?: ReadonlyMap<string, string | null>) {
+  const changed = new Set<string>();
+  const replaced = new Set<string>();
+  for (const id of ids) {
+    const b = base.items[id];
+    const it = doc.items[id];
+    if (b?.type !== 'component' || it?.type !== 'component') continue;
+    // A symbol edit can move pins even when its id and every pin name stay the same.
+    if (renamed || b.symbol !== it.symbol) replaced.add(id);
+    if (replaced.has(id) || b.x !== it.x || b.y !== it.y || b.rot !== it.rot || !!b.flipX !== !!it.flipX || (b.scale ?? 1) !== (it.scale ?? 1)) changed.add(id);
+  }
   if (!changed.size) return;
+  // Resolve each end against the old drawing before moving bends. A deleted
+  // pin releases the lead at its last position, including any implicit elbow.
+  if (replaced.size) {
+    for (const old of Object.values(base.items)) {
+      if (old.type !== 'wire') continue;
+      const w = doc.items[old.id];
+      if (w?.type !== 'wire') continue;
+      for (const end of ['a', 'b'] as const) {
+        const ep = old[end];
+        if (ep.kind !== 'port' || !replaced.has(ep.comp)) continue;
+        const mapped = renamed?.get(ep.port);
+        const target = { ...ep, port: mapped ?? ep.port };
+        if (mapped !== null && endpointInfo(doc, target)) {
+          if (target.port !== ep.port) w[end] = target;
+        } else {
+          const at = endpointInfo(base, ep);
+          if (!at) continue;
+          w.pts = wirePolyline(base, old).slice(1, -1);
+          w[end] = { kind: 'free', ...at.pt };
+        }
+      }
+    }
+  }
   transformWires(base, doc, changed, (p) => p, false);
   if (reroute) rerouteTurnedWires(base, doc, changed);
 }
@@ -1362,6 +1394,19 @@ export function routeWireAround(doc: CircuitDoc, w: WireItem, skip: Set<string> 
   w.pts = from === 'a' ? inner : inner.reverse();
   delete w.routing;
   return true;
+}
+
+/** Re-route a selection. Locked wires remain obstacles. Preserve the drawn
+ * route when no replacement exists, including loops with coincident ends. */
+export function rerouteSelection(doc: CircuitDoc, ids: string[]): string[] {
+  const pending = new Set(ids.filter(id => doc.items[id]?.type === 'wire' && !doc.items[id].locked));
+  const unchanged: string[] = [];
+  for (const id of pending) {
+    pending.delete(id);
+    const wire = doc.items[id] as WireItem;
+    if (!routeWireAround(doc, wire, pending)) unchanged.push(id);
+  }
+  return unchanged;
 }
 
 /* ------------------------------------------------------------------ */

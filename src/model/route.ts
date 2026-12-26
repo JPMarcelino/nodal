@@ -1,7 +1,7 @@
-import { componentBounds } from './geometry';
+import { componentBounds, toWorld } from './geometry';
 import { instanceSymbol } from './registry';
 import type { CircuitDoc, Point, Rect } from './types';
-import { endpointInfo, wirePolyline } from './wires';
+import { wirePolyline } from './wires';
 
 /**
  * Orthogonal wire router (Cadence "full" route method): finds the cheapest
@@ -56,10 +56,7 @@ export function routeObstacles(doc: CircuitDoc, excludeWires?: Set<string>): Rou
     if (it.type === 'component') {
       const def = instanceSymbol(doc, it);
       rects.push(componentBounds(it, def));
-      for (const p of def.ports) {
-        const info = endpointInfo(doc, { kind: 'port', comp: it.id, port: p.id });
-        if (info) pins.push(info.pt);
-      }
+      for (const p of def.ports) pins.push(toWorld(it, def, p.x, p.y));
     } else if (it.type === 'junction') nodes.push({ x: it.x, y: it.y });
     else if (it.type === 'wire') {
       const pts = wirePolyline(doc, it);
@@ -134,14 +131,29 @@ export function routeLeg(obs: RouteObstacles, from: Point, to: Point, opts: Rout
       y2 = Math.max(y2, r.y + r.h + 2 * g);
     }
   }
-  if ((x2 - x1) / g > MAX_AXIS || (y2 - y1) / g > MAX_AXIS) return null;
-  const gridLine = (lo: number, hi: number) => {
-    const out: number[] = [];
-    for (let v = Math.ceil(lo / g) * g; v <= hi + EPS; v += g) out.push(v);
-    return out;
+  const winRects = rects.filter((r) => !(r.x > x2 || r.x + r.w < x1 || r.y > y2 || r.y + r.h < y1));
+  const gridLine = (lo: number, hi: number, dim: 'x' | 'y') => {
+    const first = Math.ceil(lo / g);
+    const last = Math.floor((hi + EPS) / g);
+    const ends = [from[dim], to[dim]];
+    if (last - first <= MAX_AXIS) {
+      return axis([...ends, ...Array.from({ length: last - first + 1 }, (_, i) => (first + i) * g)]);
+    }
+    // Long runs only need turning lanes near the terminals and obstacles.
+    // Keep the search bounded even when the sheet spans millions of grid steps.
+    const lanes = [first * g, last * g];
+    const before = (v: number) => (Math.ceil((v - EPS) / g) - 1) * g;
+    const after = (v: number) => (Math.floor((v + EPS) / g) + 1) * g;
+    for (const v of [from[dim], to[dim]]) ends.push(before(v), after(v), before(v) - g, after(v) + g);
+    for (const r of winRects) {
+      lanes.push(before(r[dim]), after(r[dim] + (dim === 'x' ? r.w : r.h)));
+    }
+    const sorted = axis(lanes.filter(v => v >= lo && v <= hi));
+    const stride = Math.ceil(sorted.length / (MAX_AXIS - ends.length));
+    return axis([...ends, ...sorted.filter((_, i) => i % stride === 0 || i === sorted.length - 1)]);
   };
-  const xs = axis([...gridLine(x1, x2), from.x, to.x]);
-  const ys = axis([...gridLine(y1, y2), from.y, to.y]);
+  const xs = gridLine(x1, x2, 'x');
+  const ys = gridLine(y1, y2, 'y');
   const W = xs.length;
   const H = ys.length;
   const xi = new Map(xs.map((v, i) => [v, i]));
@@ -152,11 +164,19 @@ export function routeLeg(obs: RouteObstacles, from: Point, to: Point, opts: Rout
 
   // blocked cells: bodies (edges included) and every terminal / wire node that isn't an end of this route
   const blocked = new Uint8Array(W * H);
-  const winRects = rects.filter((r) => !(r.x > x2 || r.x + r.w < x1 || r.y > y2 || r.y + r.h < y1));
+  // Check each step against just the bodies on its row or column. Include
+  // narrow bodies even if there is no grid point inside them.
+  const rows: Rect[][] = Array.from({ length: H }, () => []);
+  const cols: Rect[][] = Array.from({ length: W }, () => []);
   for (const r of winRects) {
+    let left = 0;
+    while (left < W && xs[left] < r.x - EPS) left++;
+    let right = left;
+    while (right < W && xs[right] <= r.x + r.w + EPS) cols[right++].push(r);
     for (let j = 0; j < H; j++) {
       if (ys[j] < r.y - EPS || ys[j] > r.y + r.h + EPS) continue;
-      for (let i = 0; i < W; i++) if (xs[i] >= r.x - EPS && xs[i] <= r.x + r.w + EPS) blocked[j * W + i] = 1;
+      rows[j].push(r);
+      blocked.fill(1, j * W + left, j * W + right);
     }
   }
   // index unrelated pins/nodes in the window by rounded X/Y so off-grid spots are blocked along any step
@@ -217,7 +237,7 @@ export function routeLeg(obs: RouteObstacles, from: Point, to: Point, opts: Rout
     blocked[cell] = 0;
     if (d < 0 || !ownRects.size) return;
     let c = cell;
-    for (let k = 0; k < 64; k++) {
+    for (let k = 0; k < Math.max(W, H); k++) {
       const p = at(c);
       let inOwn = false;
       for (const r of ownRects) if (inside(p, r)) inOwn = true;
@@ -243,11 +263,12 @@ export function routeLeg(obs: RouteObstacles, from: Point, to: Point, opts: Rout
     const xHi = Math.max(a.x, b.x);
     const yLo = Math.min(a.y, b.y);
     const yHi = Math.max(a.y, b.y);
-    for (const r of winRects) {
+    for (const r of d < 2 ? rows[Math.floor(cA / W)] : cols[cA % W]) {
+      // A single step can span a whole body between two grid lines.
       const cuts =
         d < 2
-          ? a.y > r.y + EPS && a.y < r.y + r.h - EPS && xHi > r.x + EPS && xLo < r.x + r.w - EPS
-          : a.x > r.x + EPS && a.x < r.x + r.w - EPS && yHi > r.y + EPS && yLo < r.y + r.h - EPS;
+          ? a.y >= r.y - EPS && a.y <= r.y + r.h + EPS && xHi > r.x + EPS && xLo < r.x + r.w - EPS
+          : a.x >= r.x - EPS && a.x <= r.x + r.w + EPS && yHi > r.y + EPS && yLo < r.y + r.h - EPS;
       if (!cuts) continue;
       const escapingStart = startRects.has(r) && d === sDir && startEscape.has(cA);
       const enteringEnd = endRects.has(r) && d === reverse(eDir) && endEscape.has(cB);
@@ -295,7 +316,12 @@ export function routeLeg(obs: RouteObstacles, from: Point, to: Point, opts: Rout
   const heap: number[] = [];
   const heapF: number[] = [];
   const closed = new Uint8Array(N);
-  const hOf = (c: number) => Math.abs(xs[c % W] - to.x) + Math.abs(ys[Math.floor(c / W)] - to.y);
+  // A remaining displacement across the current heading requires at least one bend.
+  const hOf = (c: number, dir: number) => {
+    const dx = Math.abs(xs[c % W] - to.x);
+    const dy = Math.abs(ys[Math.floor(c / W)] - to.y);
+    return dx + dy + ((dir < 2 ? dy : dx) > EPS ? BEND : 0);
+  };
   const push = (s: number, f: number) => {
     heap.push(s);
     heapF.push(f);
@@ -347,7 +373,7 @@ export function routeLeg(obs: RouteObstacles, from: Point, to: Point, opts: Rout
     if (cost < best[s]) {
       best[s] = cost;
       parent[s] = -2;
-      push(s, cost + hOf(c));
+      push(s, cost + hOf(c, d));
     }
   }
 
@@ -381,7 +407,7 @@ export function routeLeg(obs: RouteObstacles, from: Point, to: Point, opts: Rout
       if (ng < best[ns] - EPS) {
         best[ns] = ng;
         parent[ns] = s;
-        push(ns, ng + hOf(n));
+        push(ns, ng + hOf(n, nd));
       }
     }
   }

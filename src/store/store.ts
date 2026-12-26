@@ -107,6 +107,8 @@ export interface SymbolSession {
   editing: string | null;
   /** The symbol's own fields (name, prefix, value…); its drawing and pins come from the page when saved. */
   meta: SymbolSource;
+  /** Original port ids keyed by editor marker id, stable through pin renames and swaps. */
+  originalPorts: Record<string, string>;
   /** Items of the circuit the page was made from; saving swaps them for one instance of the symbol. */
   seedIds: string[] | null;
   /** Editing a built-in symbol: saving makes a custom copy (swapped in for selected parts using it). */

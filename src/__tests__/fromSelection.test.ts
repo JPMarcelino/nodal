@@ -156,7 +156,7 @@ describe('create symbol from selection', () => {
     expect(turned.prims).toEqual([{ t: 'ellipse', cx: 10, cy: 30, rx: 5, ry: 20, fill: 'none' }]);
   });
 
-  it('drops a path prim containing an unsupported command but keeps the rest', () => {
+  it('keeps SVG arcs and relative commands while skipping malformed paths', () => {
     const def: SymbolDef = {
       id: 'test-path',
       name: 'Paths',
@@ -166,6 +166,8 @@ describe('create symbol from selection', () => {
       prims: [
         { t: 'path', d: 'M 0 0 L 10 0', fill: 'none' },
         { t: 'path', d: 'M 0 0 A 5 5 0 0 0 10 0', fill: 'none' },
+        { t: 'path', d: 'm2 3h5v-2', fill: 'none' },
+        { t: 'path', d: 'M 0 0 X 10 20', fill: 'none' },
       ],
       ports: [],
       prefix: 'U',
@@ -179,7 +181,9 @@ describe('create symbol from selection', () => {
     });
     const drawing = selectionToDrawing(doc, [cid])!;
     const paths = drawing.prims.filter((p) => p.t === 'path');
-    expect(paths.length).toBe(1);
+    expect(paths).toHaveLength(3);
+    expect(paths[1].d).toMatch(/^M 0 0 C .* 10 0$/);
+    expect(paths[2].d).toBe('M 2 3 L 7 3 L 7 1');
     expect(paths[0].t === 'path' && paths[0].d).toBe('M 0 0 L 10 0');
   });
 
@@ -264,3 +268,23 @@ function expectInsideBox(drawing: SelectionDrawing) {
     expect(y).toBeLessThanOrEqual(drawing.h);
   }
 }
+
+it('keeps an off-grid pin and its connected lead stationary when replacing a selection', () => {
+  const doc = createDoc();
+  const def = compileSource({ id: 'custom', name: 'Probe', category: 'test', prefix: 'U', value: '', fields: '', keywords: '',
+    w: 60, h: 40, draw: 'L 0 13 37 13', ports: 'OUT:37,13' });
+  doc.items.lead = { type: 'wire', id: 'lead', a: { kind: 'free', x: 137, y: 113 }, b: { kind: 'free', x: 240, y: 113 }, pts: [] };
+  const id = replaceWithInstance(doc, [], def, { x: 100, y: 100 });
+  const part = doc.items[id];
+  expect(part.type === 'component' && portPosition(doc, part, 'OUT')?.pt).toEqual({ x: 137, y: 113 });
+  expect(doc.items.lead.a).toEqual({ kind: 'port', comp: id, port: 'OUT' });
+});
+
+it('flattens coloured wires and shapes in canvas stacking order', () => {
+  const doc = createDoc();
+  const box = makeShape(doc, 'rect', 0, 0, 60, 40);
+  doc.items.lead = { type: 'wire', id: 'lead', a: { kind: 'free', x: 0, y: 20 }, b: { kind: 'free', x: 60, y: 20 },
+    pts: [], style: { color: '#9900ff' } };
+  doc.items[box.id] = box;
+  expect(selectionToDrawing(doc, ['lead', box.id])!.prims).toMatchObject([{ t: 'rect' }, { t: 'line', color: '#9900ff' }]);
+});

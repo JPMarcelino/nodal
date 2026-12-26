@@ -568,6 +568,40 @@ describe('session orchestration (fake relay)', () => {
     expect(c.store.S().viewOnly).toBe(true);
   }, 30000);
 
+  it('ignores a room update still being read when the guest gets their own circuit back', async () => {
+    const host = await person();
+    people.push(host);
+    const link = await host.session.startSession();
+    const room = host.session.parseLink(link)!.room;
+    await until('host snapshot', () => !!snapshotOf(room));
+    const viewer = await guest();
+    people.push(viewer);
+    const mine = createDoc('Mine');
+    mine.pages = [{ id: 'first', name: 'First' }, { id: 'second', name: 'Second' }];
+    viewer.store.replaceDoc(mine);
+    viewer.store.setPage('second');
+    await viewer.session.joinSession(link);
+    await until('viewer live', () => viewer.session.useCollab.getState().status === 'live');
+    const socket = [...rooms.get(room)!.sockets].find(s => !s.edit)!;
+    const crypto = await import('../collab/crypto');
+    const read = crypto.open;
+    // Force the end notification to arrive during the asynchronous read.
+    const spy = vi.spyOn(crypto, 'open').mockImplementation(async <T>(key: CryptoKey, data: string) => {
+      if (data !== 'delayed') return read<T>(key, data);
+      const entries = await read<T>(key, snapshotOf(room)!);
+      socket.onmessage!({ data: JSON.stringify({ t: 'ended' }) });
+      return entries;
+    });
+    try {
+      socket.onmessage!({ data: JSON.stringify({ t: 'b', from: 'host', d: 'delayed' }) });
+      await until('room ended', () => viewer.session.useCollab.getState().status === 'off');
+      expect(viewer.store.S().doc).toBe(mine);
+      expect(viewer.store.S().page).toBe('second');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('the host leaving ends the room: guests get their circuit back and the link stops working', async () => {
     const a = await person();
     people.push(a);

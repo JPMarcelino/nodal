@@ -1,5 +1,6 @@
+import { parsePathData } from '../io/svgImport';
 import { deleteItems } from './ops';
-import { docBounds, makeComponent } from './doc';
+import { docBounds, drawOrder, makeComponent } from './doc';
 import { toWorld } from './geometry';
 import { instanceSymbol } from './registry';
 import type { CircuitDoc, ComponentItem, Point, Prim, ShapeItem, SymbolDef } from './types';
@@ -33,6 +34,8 @@ export function selectionToDrawing(doc: CircuitDoc, ids: string[]): SelectionDra
   const items = ids.map((id) => doc.items[id]).filter((it) => it && !it.hidden);
   const b = docBounds(doc, items.map((it) => it.id));
   if (!items.length || !b) return null;
+  const order = drawOrder(doc);
+  items.sort((a, b) => order.get(a.id)! - order.get(b.id)!);
   const origin = { x: floor10(b.x), y: floor10(b.y) };
   const at = (p: Point) => ({ x: r(p.x - origin.x), y: r(p.y - origin.y) });
   const flat = (pts: Point[]) => pts.flatMap((p) => [p.x, p.y]);
@@ -42,10 +45,10 @@ export function selectionToDrawing(doc: CircuitDoc, ids: string[]): SelectionDra
     else if (it.type === 'wire') {
       const style = wireStyleFor(doc.settings, it);
       const pts = wirePolyline(doc, it).map(at);
-      if (pts.length > 1) prims.push({ t: 'line', pts: flat(pts), w: style.width, ...(style.dash !== 'solid' ? { dash: true } : {}) });
+      if (pts.length > 1) prims.push({ t: 'line', pts: flat(pts), w: style.width, ...(!isInk(style.color) ? { color: style.color } : {}), ...(style.dash !== 'solid' ? { dash: true } : {}) });
     } else if (it.type === 'junction') {
       const c = at(it);
-      prims.push({ t: 'circle', cx: c.x, cy: c.y, r: it.size ?? doc.settings.junctionSize, fill: 'solid' });
+      prims.push({ t: 'circle', cx: c.x, cy: c.y, r: it.size ?? doc.settings.junctionSize, fill: 'solid', ...(!isInk(it.color) ? { color: it.color } : {}) });
     } else prims.push(...shapePrims(it, at, doc));
   }
   return {
@@ -117,22 +120,20 @@ export function componentPrims(doc: CircuitDoc, c: ComponentItem, at: (p: Point)
   return out;
 }
 
-/** Transforms an absolute SVG path made of M/L/Q/C/S/T/Z; anything else is dropped. */
+// Normalise relative moves, arcs and shorthand before rotating or flipping the coordinate pairs.
 function mapPath(d: string, T: (x: number, y: number) => Point): string | null {
-  const parts = d.match(/[A-Za-z][^A-Za-z]*/g) ?? [];
-  const out: string[] = [];
-  for (const part of parts) {
-    const cmd = part[0];
-    if (!'MLQCSTZ'.includes(cmd)) return null;
-    const n = part.slice(1).trim().split(/[\s,]+/).filter(Boolean).map(Number);
-    const mapped: number[] = [];
-    for (let i = 0; i + 1 < n.length; i += 2) {
-      const p = T(n[i], n[i + 1]);
-      mapped.push(p.x, p.y);
-    }
-    out.push(`${cmd} ${mapped.join(' ')}`.trim());
+  try {
+    return parsePathData(d).map(({ c, p }) => {
+      const mapped: number[] = [];
+      for (let i = 0; i < p.length; i += 2) {
+        const q = T(p[i], p[i + 1]);
+        mapped.push(q.x, q.y);
+      }
+      return [c, ...mapped].join(' ');
+    }).join(' ');
+  } catch {
+    return null; // skip malformed paths without losing the rest of the selection
   }
-  return out.join(' ');
 }
 
 /** A shape as symbol primitives, keeping its colours, fill and dashes (black stays theme ink). */
@@ -265,6 +266,14 @@ export function replaceWithInstance(doc: CircuitDoc, ids: string[], def: SymbolD
   deleteItems(doc, ids.filter((id) => doc.items[id]));
   doc.symbols[def.id] = def;
   const comp = makeComponent(doc, def.id, origin.x + def.w / 2, origin.y + def.h / 2);
+  // Grid alignment can pad one side of the placed drawing. Compensate for
+  // that shift so an off-grid lead stays exactly where it was drawn.
+  if (def.ports.length) {
+    const placed = instanceSymbol(doc, comp);
+    const at = toWorld(comp, placed, placed.ports[0].x, placed.ports[0].y);
+    comp.x += origin.x + def.ports[0].x - at.x;
+    comp.y += origin.y + def.ports[0].y - at.y;
+  }
   doc.items[comp.id] = comp;
   const pins = def.ports.map((p) => ({ id: p.id, x: origin.x + p.x, y: origin.y + p.y }));
   for (const it of Object.values(doc.items)) {

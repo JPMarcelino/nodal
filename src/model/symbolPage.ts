@@ -47,9 +47,8 @@ export function nextPinName(doc: Pick<CircuitDoc, 'items'>): string {
 
 /** A pin marker at `p` (world coordinates). */
 export function makePin(doc: CircuitDoc, p: Point, name = nextPinName(doc)): ComponentItem {
-  const c = makeComponent(doc, PIN_SYMBOL, p.x, p.y);
-  c.ref = name;
-  delete c.autoRef;
+  // Generated pages already know each name. Avoid scanning every shape and earlier pin for a temporary reference.
+  const c = makeComponent(doc, PIN_SYMBOL, p.x, p.y, 0, false, name);
   c.showRef = false; // SymbolOutline positions the name outside the drawing.
   c.showValue = false;
   return c;

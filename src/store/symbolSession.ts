@@ -6,7 +6,7 @@ import { groupChain, uid } from '../model/doc';
 import { cleanup, followParts } from '../model/ops';
 import { replaceWithInstance } from '../model/fromSelection';
 import { getSymbol } from '../model/registry';
-import { PIN_SYMBOL, pagePins, pageOf, pageToSymbol, storedPage, symbolDoc, type SymbolPage } from '../model/symbolPage';
+import { PIN_SYMBOL, pagePins, pageOf, pageToSymbol, pinId, storedPage, symbolDoc, type SymbolPage } from '../model/symbolPage';
 import { compileSource, primsToDsl, sourceOf, type SymbolSource } from '../model/symbols/dsl';
 import { portPosition, wirePolyline } from '../model/wires';
 import type { CircuitDoc, Item, SymbolDef, VariantRef } from '../model/types';
@@ -33,6 +33,7 @@ export interface SymbolDraft {
   t: number;
   meta: SymbolSource;
   page: SymbolPage;
+  originalPorts?: Record<string, string>;
 }
 
 function parseDraft(raw: string | null): SymbolDraft | null {
@@ -120,7 +121,7 @@ function writeSymbolDraft() {
     return;
   }
   try {
-    localStorage.setItem(draftSlot(key), JSON.stringify({ key, t: Date.now(), meta: s.meta, page: pageOf(S().doc) } satisfies SymbolDraft));
+    localStorage.setItem(draftSlot(key), JSON.stringify({ key, t: Date.now(), meta: s.meta, originalPorts: s.originalPorts, page: pageOf(S().doc) } satisfies SymbolDraft));
   } catch {
     /* storage full or unavailable: the draft just isn't kept */
     return;
@@ -225,6 +226,7 @@ export function openSymbolEditor(opts: OpenSymbolOptions = {}): boolean {
   const session: SymbolSession = {
     editing,
     meta,
+    originalPorts: Object.fromEntries(pagePins(doc).filter(p => !p.hidden).map(p => [p.id, pinId(p.ref)])),
     seedIds: opts.fromSelection?.length ? [...opts.fromSelection] : null,
     customising: !!original && !original.custom && !original.variantOf,
     metaDirty: false,
@@ -329,7 +331,7 @@ export function restoreSymbolDraft() {
   if (!s || !d) return;
   const doc = symbolDoc(d.meta.name, [], [], d.page);
   doc.settings = S().doc.settings;
-  set({ symbolSession: { ...s, meta: { ...d.meta }, metaDirty: true, draft: null }, past: [...S().past, S().doc], future: [], doc, selection: [] });
+  set({ symbolSession: { ...s, originalPorts: d.originalPorts ?? s.originalPorts, meta: { ...d.meta }, metaDirty: true, draft: null }, past: [...S().past, S().doc], future: [], doc, selection: [] });
   frameSymbolPage();
 }
 
@@ -403,6 +405,16 @@ export function saveSymbolEditor(asNew = false): string | null {
   }
   if (!built || (!built.prims.length && !built.ports.length)) return 'Draw something first: the symbol is empty';
   const page = pageOf(S().doc);
+  const renamed = new Map<string, string | null>();
+  for (const pin of pagePins(page)) {
+    const old = s.originalPorts[pin.id];
+    if (!pin.hidden && old && old !== pinId(pin.ref)) renamed.set(old, pinId(pin.ref));
+  }
+  // A surviving marker can take a deleted pin's name. Do not silently
+  // connect both old leads to it. A regenerated page still matches by name.
+  for (const name of renamed.values()) {
+    if (name && !renamed.has(name)) renamed.set(name, null);
+  }
   const src: SymbolSource = {
     ...s.meta,
     w: built.w,
@@ -464,7 +476,7 @@ export function saveSymbolEditor(asNew = false): string | null {
       const had = !!d.symbols[vdef.id];
       d.symbols[vdef.id] = vdef;
       d.symbols[mergedBase.id] = mergedBase;
-      if (had) followSymbol(before, d as CircuitDoc, vdef.id);
+      if (had) followSymbol(before, d as CircuitDoc, vdef.id, renamed);
     }, undefined, { allPages: true });
     toast(`Added “${variantName}” as a type of ${mergedBase.name}`, 'success');
     return null;
@@ -485,7 +497,7 @@ export function saveSymbolEditor(asNew = false): string | null {
     mutate((d) => {
       const before = current(d) as CircuitDoc;
       d.symbols[id] = def;
-      followSymbol(before, d as CircuitDoc, id);
+      followSymbol(before, d as CircuitDoc, id, renamed);
     }, undefined, { allPages: true });
   // customising a built-in symbol for selected parts swaps it in for them
   if (customising && originalId) {
@@ -501,7 +513,7 @@ export function saveSymbolEditor(asNew = false): string | null {
           const c = d.items[t];
           if (c.type === 'component') c.symbol = id;
         }
-        followParts(before, d as CircuitDoc, new Set(targets), false);
+        followParts(before, d as CircuitDoc, new Set(targets), false, renamed);
         cleanup(d as CircuitDoc);
       });
     }
@@ -511,10 +523,10 @@ export function saveSymbolEditor(asNew = false): string | null {
 }
 
 /** After a symbol's drawing changed: the wires on every part using it follow its pins (on every page). */
-function followSymbol(before: CircuitDoc, d: CircuitDoc, symbolId: string) {
+function followSymbol(before: CircuitDoc, d: CircuitDoc, symbolId: string, renamed: ReadonlyMap<string, string | null>) {
   const parts = Object.values(d.items).filter((it) => it.type === 'component' && it.symbol === symbolId).map((it) => it.id);
   if (!parts.length) return;
-  followParts(before, d, new Set(parts), false, true);
+  followParts(before, d, new Set(parts), false, renamed);
   cleanup(d);
 }
 
@@ -526,10 +538,17 @@ export function removeSymbolType(baseId: string, vid: string) {
   const merged: SymbolDef = { ...base, variants: (base.variants ?? []).filter((v) => v.id !== vid) };
   saveUserSymbol(merged);
   deleteUserSymbol(vid);
+  const before = docOf();
   const strip = (d: CircuitDoc) => {
     d.symbols[baseId] = merged;
     delete d.symbols[vid];
-    for (const it of Object.values(d.items)) if (it.type === 'component' && it.symbol === vid) it.symbol = baseId;
+    const parts = new Set<string>();
+    for (const it of Object.values(d.items)) {
+      if (it.type !== 'component' || it.symbol !== vid) continue;
+      it.symbol = baseId;
+      parts.add(it.id);
+    }
+    followParts(before, d, parts, false);
   };
   if (s) {
     // the circuit is set aside while the page is open: change it there (an undo step of its own)

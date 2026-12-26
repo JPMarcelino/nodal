@@ -13,7 +13,7 @@ import { calloutAnchor, makeAnchor, nextStep } from '../model/callout';
 import { createDoc, docBounds, itemBounds, makeComponent, makeShape, migrateItems, normalizeDoc, safeColour, uid, applyPartLabels } from '../model/doc';
 import { runErc, splitIgnored } from '../model/erc';
 import { selectionToDrawing, replaceWithInstance } from '../model/fromSelection';
-import { eq, projectOnSegment } from '../model/geometry';
+import { projectOnSegment } from '../model/geometry';
 import { measureTextShape } from '../model/shapeText';
 import { packInk } from '../model/ink';
 import { prepareMath } from '../model/latex';
@@ -31,7 +31,7 @@ import {
   restackItems,
   rotateItems,
   rotateShapeBy,
-  routeWireAround,
+  rerouteSelection,
   scaleItems,
   selectionPivot,
   solderWires,
@@ -57,8 +57,8 @@ import { applyLook, commonLook, type Look } from '../model/style';
 import { compileSource, parsePorts, primsToDsl, sourceOf, type SymbolSource } from '../model/symbols/dsl';
 import { MISSING_SYMBOL } from '../model/symbols';
 import type { Attach, CircuitDoc, ComponentItem, Endpoint, Item, Point, Rect, ShapeItem, ShapeKind, WireItem, WireStyle } from '../model/types';
-import { commitWire, type WireTarget } from '../model/wireCommit';
-import { hitWire, portPosition, wirePolyline } from '../model/wires';
+import { commitWire, wireTargetAt, type WireTarget } from '../model/wireCommit';
+import { portPosition, wirePolyline } from '../model/wires';
 import { goToItems, replaceDoc, S, select, setPage, setPrefs, setTheme, sharedDoc, toast, deleteUserSymbol, saveUserSymbol, inGesture, type Prefs } from '../store/store';
 import { glideView, revealItems } from '../store/actions';
 import { closeSymbolEditor, openSymbolEditor } from '../store/symbolSession';
@@ -332,42 +332,9 @@ function wireTarget(doc: CircuitDoc, t: any, what: string, page: string): WireTa
   if (t.wire !== undefined) {
     const w = doc.items[String(t.wire)];
     if (w?.type !== 'wire') fail('not_found', `${what}: no wire "${t.wire}"`);
-    return onWire(doc, w as WireItem, p);
+    return wireTargetAt(doc, p, w as WireItem);
   }
-  return targetAt(doc, p);
-}
-
-/** The point on a wire nearest p, as a target (an end of it, or a spot along it). */
-function onWire(doc: CircuitDoc, w: WireItem, p: Point): WireTarget {
-  const pts = wirePolyline(doc, w);
-  let best: { seg: number; pt: Point; d: number } | null = null;
-  for (let i = 0; i < pts.length - 1; i++) {
-    const h = projectOnSegment(p, pts[i], pts[i + 1]);
-    if (!best || h.d < best.d) best = { seg: i, pt: h.pt, d: h.d };
-  }
-  if (!best) return { kind: 'grid', pt: p };
-  if (eq(best.pt, pts[0])) return { kind: 'wireEnd', wire: w.id, end: 'a', pt: pts[0] };
-  if (eq(best.pt, pts[pts.length - 1])) return { kind: 'wireEnd', wire: w.id, end: 'b', pt: pts[pts.length - 1] };
-  return { kind: 'wire', wire: w.id, seg: best.seg, pt: best.pt };
-}
-
-/** What lies at a point: a pin, a junction, a wire, or nothing (a loose end). */
-function targetAt(doc: CircuitDoc, p: Point): WireTarget {
-  for (const it of Object.values(doc.items)) {
-    if (it.type === 'junction' && eq(it, p, 0.5)) return { kind: 'junction', id: it.id, pt: { x: it.x, y: it.y } };
-  }
-  for (const it of Object.values(doc.items)) {
-    if (it.type !== 'component') continue;
-    for (const port of instanceSymbol(doc, it).ports) {
-      const pos = portPosition(doc, it, port.id)!;
-      if (eq(pos.pt, p, 0.5)) return { kind: 'port', comp: it.id, port: port.id, pt: pos.pt, dir: pos.dir };
-    }
-  }
-  const polys = new Map<string, Point[]>();
-  for (const it of Object.values(doc.items)) if (it.type === 'wire' && !it.hidden) polys.set(it.id, wirePolyline(doc, it));
-  const hit = hitWire(polys, p, 0.5);
-  if (hit) return onWire(doc, doc.items[hit.wire] as WireItem, p);
-  return { kind: 'grid', pt: p };
+  return wireTargetAt(doc, p);
 }
 
 /** The page a wire between these targets is on: the page given, else that of the first part / junction / wire named. */
@@ -413,10 +380,10 @@ function connectOne(ctx: Ctx, w: P, pageArg?: unknown): string | null {
       via,
       hFirst: w.hFirst ?? true,
       angle,
+      label: w.label ? String(w.label) : undefined,
       style: wireStyle(w.style),
       routeGrid: w.route === false || via.length ? undefined : doc.settings.grid,
     });
-    if (id && w.label) (doc.items[id] as WireItem).label = String(w.label);
   });
   if (id) ctx.tx.touch([id], page);
   return id;
@@ -1440,19 +1407,11 @@ export const METHODS: Record<string, Handler> = {
   'wires.reroute': (p, ctx) => {
     const doc = ctx.tx.doc;
     const ids = p.ids ? resolveIds(doc, p.ids) : Object.values(viewDoc(doc, ctx.tx.resolvePage(p.page)).items).filter((i) => i.type === 'wire').map((i) => i.id);
+    const unchanged: string[] = [];
     editItems(ctx, ids, (d, on) => {
-      const pending = new Set(on);
-      for (const id of on) {
-        const w = d.items[id];
-        pending.delete(id);
-        if (w?.type !== 'wire' || w.locked) continue;
-        if (!routeWireAround(d as CircuitDoc, w as WireItem, pending)) {
-          w.pts = [];
-          delete w.routing;
-        }
-      }
+      unchanged.push(...rerouteSelection(d as CircuitDoc, on));
     });
-    return { ids };
+    return unchanged.length ? { ids, unchanged } : { ids };
   },
   'wires.junction': (p, ctx) => {
     const at = pt(p, 'point');

@@ -1,5 +1,6 @@
 import { uid } from './doc';
-import { eq, simplify } from './geometry';
+import { eq, sideVector, simplify, toWorld } from './geometry';
+import { instanceSymbol } from './registry';
 import { cleanup, splitWire } from './ops';
 import type { CircuitDoc, Endpoint, Point, WireAngle, WireItem, WireStyle } from './types';
 import { routeLeg, routeObstacles } from './route';
@@ -15,6 +16,34 @@ export type WireTarget =
   | { kind: 'wireEnd'; wire: string; end: 'a' | 'b'; pt: Point }
   | { kind: 'wire'; wire: string; seg: number; pt: Point }
   | { kind: 'grid'; pt: Point };
+
+/** Coordinate targets for the editor bridge and headless tools. An explicitly
+ * named wire wins, otherwise only visible items participate in snapping. */
+export function wireTargetAt(doc: CircuitDoc, p: Point, wire?: WireItem): WireTarget {
+  const polys = new Map<string, Point[]>();
+  if (wire) polys.set(wire.id, wirePolyline(doc, wire));
+  else {
+    const visible = Object.values(doc.items).filter(it => !it.hidden);
+    for (const it of visible) {
+      if (it.type === 'junction' && eq(it, p, 0.5)) return { kind: 'junction', id: it.id, pt: { x: it.x, y: it.y } };
+    }
+    for (const it of visible) {
+      if (it.type !== 'component') continue;
+      const def = instanceSymbol(doc, it);
+      for (const port of def.ports) {
+        const pt = toWorld(it, def, port.x, port.y);
+        if (eq(pt, p, 0.5)) return { kind: 'port', comp: it.id, port: port.id, pt, dir: sideVector(it, port.side) };
+      }
+    }
+    for (const it of visible) if (it.type === 'wire') polys.set(it.id, wirePolyline(doc, it));
+  }
+  const hit = hitWire(polys, p, wire ? Infinity : 0.5);
+  if (!hit) return { kind: 'grid', pt: p };
+  const pts = polys.get(hit.wire)!;
+  if (eq(hit.pt, pts[0])) return { kind: 'wireEnd', wire: hit.wire, end: 'a', pt: pts[0] };
+  if (eq(hit.pt, pts[pts.length - 1])) return { kind: 'wireEnd', wire: hit.wire, end: 'b', pt: pts[pts.length - 1] };
+  return { kind: 'wire', wire: hit.wire, seg: hit.seg, pt: hit.pt };
+}
 
 const ORTHO_EPS = 0.01;
 
@@ -162,6 +191,7 @@ export interface CommitWireOptions {
   hFirst?: boolean;
   group?: string;
   style?: Partial<WireStyle>;
+  label?: string;
   /** Route the last leg around instances (pass the grid to route on). */
   routeGrid?: number;
   /** Angle of the last leg (default orthogonal); `hFirst` then means "straight run first". */
@@ -171,7 +201,7 @@ export interface CommitWireOptions {
 }
 
 /**
- * Commits a wire gesture between two targets. Returns the new wire id, or
+ * Commits a wire gesture between two targets. Returns the surviving wire id, or
  * null when the gesture is degenerate (zero-length, or same port/junction at
  * both ends without a loop). Mirrors the Canvas commitWire behaviour.
  */
@@ -190,9 +220,14 @@ export function commitWire(doc: CircuitDoc, start: WireTarget, end: WireTarget, 
   const w: WireItem = { id: uid('w'), type: 'wire', a, b, pts: pts.slice(1, -1), group: opts.group };
   if (angle !== 'ortho' || opts.straight) w.routing = 'straight';
   if (opts.style) w.style = { ...opts.style };
+  if (opts.label) w.label = opts.label;
   doc.items[w.id] = w;
-  cleanup(doc);
-  return doc.items[w.id] ? w.id : null;
+  // Extending a loose end can fold the new run into an existing wire, even twice.
+  let id = w.id;
+  cleanup(doc, (removed, kept) => {
+    if (removed === id) id = kept;
+  });
+  return doc.items[id] ? id : null;
 }
 
 /**

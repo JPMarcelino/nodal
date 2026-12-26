@@ -122,14 +122,22 @@ export function findTouches(doc: CircuitDoc, polys: Map<string, Point[]>): Touch
 /** Things filed by grid cell; each entry keeps its original order so lookups return the same first match as a full scan. */
 export class Grid<T> {
   private cells = new Map<string, { n: number; v: T }[]>();
+  private overflow: { n: number; v: T; left: number; top: number; right: number; bottom: number }[] = [];
   private n = 0;
   constructor(private size: number) {}
   /** Files `v` under every cell the box touches. */
   add(x0: number, y0: number, x1: number, y1: number, v: T) {
     const n = this.n++;
     const s = this.size;
-    for (let cx = Math.floor(x0 / s); cx <= Math.floor(x1 / s); cx++)
-      for (let cy = Math.floor(y0 / s); cy <= Math.floor(y1 / s); cy++) {
+    const left = Math.floor(x0 / s), right = Math.floor(x1 / s);
+    const top = Math.floor(y0 / s), bottom = Math.floor(y1 / s);
+    // A long diagonal would otherwise allocate every cell of its bounding box.
+    if ((right - left + 1) * (bottom - top + 1) > 256 || ![left, top, right, bottom].every(Number.isSafeInteger)) {
+      this.overflow.push({ n, v, left, top, right, bottom });
+      return;
+    }
+    for (let cx = left; cx <= right; cx++)
+      for (let cy = top; cy <= bottom; cy++) {
         const k = `${cx},${cy}`;
         const c = this.cells.get(k);
         if (c) c.push({ n, v });
@@ -146,6 +154,9 @@ export class Grid<T> {
     for (let dx = -1; dx <= 1; dx++)
       for (let dy = -1; dy <= 1; dy++)
         for (const e of this.cells.get(`${cx + dx},${cy + dy}`) ?? []) if (!seen.has(e.n)) seen.add(e.n), hits.push(e);
+    for (const e of this.overflow) {
+      if (cx >= e.left - 1 && cx <= e.right + 1 && cy >= e.top - 1 && cy <= e.bottom + 1) hits.push(e);
+    }
     return hits.sort((a, b) => a.n - b.n).map((e) => e.v);
   }
 }

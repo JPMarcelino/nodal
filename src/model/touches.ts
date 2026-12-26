@@ -3,7 +3,7 @@ import { findTouches, type Touch } from './hotspots';
 import { multiPage } from './pages';
 import { cleanup, solderDotToWire, solderPinToWire, solderTouch } from './ops';
 import type { CircuitDoc, Point } from './types';
-import { wirePolyline } from './wires';
+import { projectAlong, wirePolyline } from './wires';
 
 function polysOf(doc: CircuitDoc): Map<string, Point[]> {
   const polys = new Map<string, Point[]>();
@@ -37,6 +37,29 @@ function join(doc: CircuitDoc, t: Touch): boolean {
   }
 }
 
+// Join loose ends first. Split each run from its far end back towards its
+// start: the unsplit prefix keeps its id, so every tap still targets it.
+function orderedTouches(doc: CircuitDoc): Touch[] {
+  const polys = polysOf(doc);
+  const ends: Touch[] = [];
+  const splits = new Map<string, { touch: Touch; at: number }[]>();
+  for (const touch of findTouches(doc, polys)) {
+    const id = touch.kind !== 'end' ? touch.wire : touch.target.kind === 'wire' ? touch.target.wire : null;
+    if (id === null) {
+      ends.push(touch);
+      continue;
+    }
+    const group = splits.get(id) ?? [];
+    group.push({ touch, at: projectAlong(polys.get(id)!, touch.pt)?.t ?? 0 });
+    splits.set(id, group);
+  }
+  for (const group of splits.values()) {
+    group.sort((a, b) => b.at - a.at);
+    for (const { touch } of group) ends.push(touch);
+  }
+  return ends;
+}
+
 /**
  * Makes the document say what the drawing shows. Whatever touches is already
  * connected (see connectivity.ts); this records those touches as real
@@ -48,14 +71,16 @@ function join(doc: CircuitDoc, t: Touch): boolean {
  * there is nothing to record, or when its items span several pages.
  */
 export function joinTouches(doc: CircuitDoc): CircuitDoc {
-  if (spansPages(doc) || !findTouches(doc, polysOf(doc)).length) return doc;
+  if (spansPages(doc)) return doc;
+  const initial = orderedTouches(doc);
+  if (!initial.length) return doc;
   return produce(doc, (d) => {
     const draft = d as CircuitDoc;
     let any = false;
     // each join can split a wire the next touch was found on, so look again until nothing more joins
     for (let round = 0; round < 20; round++) {
       let joined = false;
-      for (const t of findTouches(draft, polysOf(draft))) if (join(draft, t)) joined = true;
+      for (const t of round === 0 ? initial : orderedTouches(draft)) if (join(draft, t)) joined = true;
       if (!joined) break;
       any = true;
     }

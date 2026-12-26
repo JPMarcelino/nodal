@@ -1,7 +1,7 @@
 import { current, type Draft } from 'immer';
 import { makeAnchor, nextStep } from '../model/callout';
 import { docBounds, itemBounds, makeComponent, makeShape, uid, applyPartLabels } from '../model/doc';
-import { eq, projectOnSegment, snap } from '../model/geometry';
+import { projectOnSegment, snap } from '../model/geometry';
 import { getPreset, makePresetShape, SHAPE_PRESETS } from '../model/shapePresets';
 import { measureTextShape } from '../model/shapeText';
 import { computeNets } from '../model/netlist';
@@ -17,7 +17,7 @@ import {
   groupItems,
   insertFragment,
   rotateItems,
-  routeWireAround,
+  rerouteSelection,
   solderWires,
   translateDetached,
   translateItems,
@@ -28,13 +28,13 @@ import {
   type AlignMode,
 } from '../model/ops';
 import { docPages as docPagesOf, itemPage, viewDoc } from '../model/pages';
-import { getSymbol, instanceSymbol, librarySymbols } from '../model/registry';
+import { getSymbol, librarySymbols } from '../model/registry';
 import { rectCentre } from '../model/rotation';
 import { MISSING_SYMBOL } from '../model/symbols';
 import { compileSource, type SymbolSource } from '../model/symbols/dsl';
 import type { CircuitDoc, ComponentItem, Item, Point, Rect, ShapeItem, ShapeKind, WireItem, WireStyle } from '../model/types';
-import { commitWire, type WireTarget } from '../model/wireCommit';
-import { hitWire, portPosition, wirePolyline } from '../model/wires';
+import { commitWire, wireTargetAt, type WireTarget } from '../model/wireCommit';
+import { portPosition, wirePolyline } from '../model/wires';
 import { editDistance, fail, findPort, isPoint, num, parsePinRef, point, r1, resolveId, resolveIds, suggestRefs, type P, type Tx, xy, NodalError } from './engine';
 import { drawSchematic } from '../model/schematic';
 import { flow } from './flow';
@@ -201,36 +201,6 @@ const place: Op = (tx, p) => {
 /* Wiring                                                              */
 /* ------------------------------------------------------------------ */
 
-function onWire(doc: CircuitDoc, w: WireItem, p: Point): WireTarget {
-  const pts = wirePolyline(doc, w);
-  let best: { seg: number; pt: Point; d: number } | null = null;
-  for (let i = 0; i < pts.length - 1; i++) {
-    const h = projectOnSegment(p, pts[i], pts[i + 1]);
-    if (!best || h.d < best.d) best = { seg: i, pt: h.pt, d: h.d };
-  }
-  if (!best) return { kind: 'grid', pt: p };
-  if (eq(best.pt, pts[0])) return { kind: 'wireEnd', wire: w.id, end: 'a', pt: pts[0] };
-  if (eq(best.pt, pts[pts.length - 1])) return { kind: 'wireEnd', wire: w.id, end: 'b', pt: pts[pts.length - 1] };
-  return { kind: 'wire', wire: w.id, seg: best.seg, pt: best.pt };
-}
-
-/** What lies at a point: a pin, a junction, a wire, or nothing (a loose end). */
-function targetAt(doc: CircuitDoc, p: Point): WireTarget {
-  for (const it of Object.values(doc.items)) if (it.type === 'junction' && eq(it, p, 0.5)) return { kind: 'junction', id: it.id, pt: { x: it.x, y: it.y } };
-  for (const it of Object.values(doc.items)) {
-    if (it.type !== 'component') continue;
-    for (const port of instanceSymbol(doc, it).ports) {
-      const pos = portPosition(doc, it, port.id);
-      if (pos && eq(pos.pt, p, 0.5)) return { kind: 'port', comp: it.id, port: port.id, pt: pos.pt, dir: pos.dir };
-    }
-  }
-  const polys = new Map<string, Point[]>();
-  for (const it of Object.values(doc.items)) if (it.type === 'wire' && !it.hidden) polys.set(it.id, wirePolyline(doc, it));
-  const hit = hitWire(polys, p, 0.5);
-  if (hit) return onWire(doc, doc.items[hit.wire] as WireItem, p);
-  return { kind: 'grid', pt: p };
-}
-
 function portTarget(doc: CircuitDoc, comp: string, port: string): WireTarget {
   const pos = portPosition(doc, doc.items[comp] as ComponentItem, port) ?? fail('not_found', `no pin ${port}`);
   return { kind: 'port', comp, port, pt: pos.pt, dir: pos.dir };
@@ -243,7 +213,7 @@ export function wireTarget(doc: CircuitDoc, t: unknown, what: string): WireTarge
     if (pin) return portTarget(doc, pin.comp, pin.port);
     const it = doc.items[t.trim()];
     if (it?.type === 'junction') return { kind: 'junction', id: it.id, pt: { x: it.x, y: it.y } };
-    if (/^\s*-?[\d.]+\s*,\s*-?[\d.]+\s*$/.test(t)) return targetAt(doc, point(t, what));
+    if (/^\s*-?[\d.]+\s*,\s*-?[\d.]+\s*$/.test(t)) return wireTargetAt(doc, point(t, what));
     const refs = Object.values(doc.items).flatMap((i) => (i.type === 'component' ? [i.ref] : []));
     if (t.includes('.')) {
       const head = t.slice(0, t.indexOf('.'));
@@ -252,7 +222,7 @@ export function wireTarget(doc: CircuitDoc, t: unknown, what: string): WireTarge
     }
     return fail('bad_params', `${what}: "${t}" is not a pin like "R1.2" (part ref + "." + pin id or name)`);
   }
-  if (isPoint(t)) return targetAt(doc, point(t, what));
+  if (isPoint(t)) return wireTargetAt(doc, point(t, what));
   if (!t || typeof t !== 'object') return fail('bad_params', `${what} must be a pin "R1.2", a point [x,y], {junction} or {wire, at}`);
   const o = t as P;
   if (o.junction !== undefined) {
@@ -263,7 +233,7 @@ export function wireTarget(doc: CircuitDoc, t: unknown, what: string): WireTarge
   if (o.wire !== undefined) {
     const w = doc.items[resolveId(doc, o.wire)];
     if (w?.type !== 'wire') fail('not_found', `${what}: "${o.wire}" is not a wire`);
-    return onWire(doc, w as WireItem, o.at !== undefined ? point(o.at, `${what}.at`) : wirePolyline(doc, w as WireItem)[0]);
+    return wireTargetAt(doc, o.at !== undefined ? point(o.at, `${what}.at`) : wirePolyline(doc, w as WireItem)[0], w as WireItem);
   }
   const key = o.ref ?? o.comp ?? o.part ?? o.id;
   if (key !== undefined) {
@@ -333,10 +303,10 @@ function connectOne(tx: Tx, p: P, from: unknown, to: unknown): string | null {
       via,
       hFirst: p.hFirst ?? p.h_first ?? true,
       angle,
+      label: p.label ? String(p.label) : undefined,
       style: wireStyle(p.style),
       routeGrid: p.route === false || via.length ? undefined : (d as CircuitDoc).settings.grid,
     });
-    if (id && p.label) (d.items[id] as WireItem).label = String(p.label);
   });
   return id;
 }
@@ -548,19 +518,11 @@ const reroute: Op = (tx, p) => {
       : Object.values(viewDoc(doc, tx.resolvePage(p.page)).items)
           .filter((i) => i.type === 'wire')
           .map((i) => i.id);
+  const unchanged: string[] = [];
   tx.editItems(on, (d, these) => {
-    const pending = new Set(these);
-    for (const id of these) {
-      const w = d.items[id];
-      pending.delete(id);
-      if (w?.type !== 'wire' || w.locked) continue;
-      if (!routeWireAround(d as CircuitDoc, w as WireItem, pending)) {
-        w.pts = [];
-        delete w.routing;
-      }
-    }
+    unchanged.push(...rerouteSelection(d as CircuitDoc, these));
   });
-  return { ids: on };
+  return unchanged.length ? { ids: on, unchanged } : { ids: on };
 };
 
 const unsolder: Op = (tx, p) => {

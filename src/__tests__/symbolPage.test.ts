@@ -233,3 +233,40 @@ describe('symbol editor session', () => {
     expect(items[0].type).toBe('component');
   });
 });
+
+describe('editing a wired symbol', () => {
+  it.each(['DATA OUT', '2'])('follows a marker renamed to %s and leaves the deleted pin’s lead in place', async (name) => {
+    const { S, mutate, replaceDoc, undo } = await import('../store/store');
+    const { createDoc, makeComponent } = await import('../model/doc');
+    const { openSymbolEditor, saveSymbolEditor, setSymbolMeta } = await import('../store/symbolSession');
+    const { pagePins, pinId } = await import('../model/symbolPage');
+    replaceDoc(createDoc());
+    openSymbolEditor();
+    const partName = 'Wired test part ' + name;
+    setSymbolMeta({ name: partName });
+    expect(saveSymbolEditor()).toBeNull();
+    const def = Object.values(S().userLibrary).find(d => d.name === partName)!;
+    const doc = createDoc();
+    doc.symbols[def.id] = def;
+    const c = makeComponent(doc, def.id, 100, 100);
+    doc.items[c.id] = c;
+    for (const port of ['1', '2']) {
+      const id = 'lead' + port;
+      doc.items[id] = { id, type: 'wire', a: { kind: 'port', comp: c.id, port },
+        b: { kind: 'free', x: port === '1' ? 0 : 200, y: 100 }, label: 'net' + port, pts: [] };
+    }
+    replaceDoc(doc);
+    openSymbolEditor({ editing: def.id });
+    mutate(d => {
+      const [left, right] = pagePins(d as CircuitDoc);
+      left.ref = name;
+      left.y += 10;
+      delete d.items[right.id];
+    });
+    expect(saveSymbolEditor()).toBeNull();
+    expect(S().doc.items.lead1).toMatchObject({ a: { kind: 'port', comp: c.id, port: pinId(name) }, label: 'net1' });
+    expect(S().doc.items.lead2).toMatchObject({ a: { kind: 'free', x: 140, y: 100 }, label: 'net2' });
+    undo();
+    expect(S().doc.items.lead2).toEqual(doc.items.lead2);
+  });
+});

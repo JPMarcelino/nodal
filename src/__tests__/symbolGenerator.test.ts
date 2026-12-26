@@ -134,3 +134,12 @@ describe('generateSymbol', () => {
     ]));
   });
 });
+
+it('opens and saves a 1,024-pin bus with all its markers in order', () => {
+  const pins = parsePinLists({ ...empty, left: 'D[1023:0]' });
+  const symbol = generateSymbol({ ...options, ...pins, shape: 'box' });
+  const doc = symbolDoc('Bus', symbol.prims, symbol.ports);
+  const saved = pageToSymbol(doc)!;
+  expect(saved.ports.map(p => p.id)).toEqual(pins.left);
+  expect(new Set(saved.ports.map(p => p.y)).size).toBe(1024);
+});

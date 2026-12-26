@@ -195,7 +195,7 @@ export function nextRef(doc: CircuitDoc, prefix: string, taken?: Set<string>): s
   return `${prefix}${n}`;
 }
 
-export function makeComponent(doc: CircuitDoc, symbolId: string, x: number, y: number, rot: ComponentItem['rot'] = 0, flipX = false): ComponentItem {
+export function makeComponent(doc: CircuitDoc, symbolId: string, x: number, y: number, rot: ComponentItem['rot'] = 0, flipX = false, ref?: string): ComponentItem {
   const def = getSymbol(doc, symbolId);
   const props: Record<string, string> = {};
   for (const f of def.fields ?? []) props[f.key] = f.default ?? '';
@@ -207,8 +207,8 @@ export function makeComponent(doc: CircuitDoc, symbolId: string, x: number, y: n
     y,
     rot,
     flipX,
-    ref: nextRef(doc, def.prefix),
-    autoRef: true,
+    ref: ref ?? nextRef(doc, def.prefix),
+    ...(ref === undefined ? { autoRef: true } : {}),
     value: def.valueIsLabel || def.hideLabels ? def.value ?? '' : '',
     props,
     showRef: !def.hideLabels,

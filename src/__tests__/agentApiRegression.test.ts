@@ -77,3 +77,25 @@ it('keeps generated wiring handles invisible until a name is supplied', async ()
   expect(clear.error).toBeUndefined();
   expect(store.S().doc.items[id]).toMatchObject({ autoRef: true, ref: 'U1', value: '' });
 });
+
+it('extends loose ends in a batch without losing a distinct net label', async () => {
+  const result = await runCall('wires.connectMany', { wires: [
+    { from: { x: 0, y: 0 }, to: { x: 40, y: 0 }, label: 'VIN' },
+    { from: { x: 40, y: 0 }, to: { x: 80, y: 0 } },
+    { from: { x: 80, y: 0 }, to: { x: 120, y: 0 }, label: 'ALIAS' },
+  ] });
+  expect(result.error).toBeUndefined();
+  const ids = (result.result as { ids: string[] }).ids;
+  expect(ids[0]).toBe(ids[1]);
+  expect(store.S().doc.items[ids[0]]).toMatchObject({ label: 'VIN' });
+  expect(store.S().doc.items[ids[2]]).toMatchObject({ label: 'ALIAS' });
+});
+
+it('does not snap coordinate targets to hidden pins', async () => {
+  const part = await runCall('components.place', { symbol: 'resistor', x: 100, y: 0 });
+  const { id } = part.result as { id: string };
+  await runCall('items.update', { ids: [id], patch: { hidden: true } });
+  expect(store.S().doc.items[id].hidden).toBe(true);
+  const wire = await runCall('wires.connect', { from: { x: 60, y: 0 }, to: { x: 0, y: 0 } });
+  expect(wire.result).toMatchObject({ a: { kind: 'free', x: 60, y: 0 } });
+});

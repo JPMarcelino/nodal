@@ -152,7 +152,7 @@ let awaitingRoom = false;
 /** Secret that lets this client edit the room (only the person who started it has one). */
 let editToken: string | undefined;
 /** What a guest had open before joining, put back when they leave. */
-let ownDoc: Pick<AppState, 'doc' | 'past' | 'future' | 'filePath' | 'dirty' | 'view'> | null = null;
+let ownDoc: Pick<AppState, 'doc' | 'page' | 'past' | 'future' | 'filePath' | 'dirty' | 'view'> | null = null;
 let connectedOnce = false;
 let failures = 0;
 let retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -344,7 +344,7 @@ async function connect(r: string, k: string, guest: boolean) {
   if (guest) {
     // the symbol editor page closes on joining (replaceDoc): keep the circuit set aside behind it
     const s = S().symbolSession?.stash ?? S();
-    ownDoc = { doc: s.doc, past: s.past, future: s.future, filePath: s.filePath, dirty: s.dirty, view: s.view };
+    ownDoc = { doc: s.doc, page: s.page, past: s.past, future: s.future, filePath: s.filePath, dirty: s.dirty, view: s.view };
   }
   connectedOnce = false;
   failures = 0;
@@ -376,7 +376,7 @@ function openSocket() {
       return;
     }
     if (msg.t === 'ended') return roomEnded();
-    inbox = inbox.then(() => handle(msg)).catch((err) => console.warn('[collab]', err));
+    inbox = inbox.then(() => handle(sock, msg)).catch((err) => console.warn('[collab]', err));
   };
   sock.onclose = () => {
     if (sock !== ws) return;
@@ -443,15 +443,18 @@ type ServerMsg =
   | { t: 'leave'; id: string }
   | { t: 'b' | 'p'; from: string; d: string };
 
-async function handle(msg: ServerMsg) {
+// An end notification bypasses the inbox and restores the guest's document
+// immediately. Discard both queued and in-flight work from a retired socket.
+async function handle(sock: WebSocket, msg: ServerMsg) {
   const k = key;
-  if (!k) return;
+  if (!k || sock !== ws) return;
   switch (msg.t) {
     case 'init': {
       myId = msg.you;
       const peers: Record<string, Peer> = {};
       for (const id of msg.peers) peers[id] = { id, name: '…', color: '#868e96', selection: [], edit: msg.editors?.includes(id) };
       const snapshot = msg.snapshot ? await open<Entry[]>(k, msg.snapshot).catch(() => null) : null;
+      if (sock !== ws) return;
       if (msg.snapshot && !snapshot) {
         shutdown();
         toast('Could not open this session: the link key does not match', 'error');
@@ -468,7 +471,7 @@ async function handle(msg: ServerMsg) {
         lastSynced = S().doc;
         if (!snapshot && !msg.peers.length) toast('This session is empty: nobody has shared a circuit in it yet', 'info');
         setApp({ selection: [] });
-        requestAnimationFrame(() => A.fitView());
+        requestAnimationFrame(() => { if (sock === ws) A.fitView(); });
       } else {
         if (snapshot) mergeRemote(snapshot);
         // whoever opened the room, or reconnects after editing offline, brings the stored copy and the others up to date
@@ -500,12 +503,12 @@ async function handle(msg: ServerMsg) {
       break;
     case 'b': {
       const entries = await open<Entry[]>(k, msg.d).catch(() => null);
-      if (entries && Array.isArray(entries)) mergeRemote(entries);
+      if (sock === ws && Array.isArray(entries)) mergeRemote(entries);
       break;
     }
     case 'p': {
       const p = await open<Partial<Peer>>(k, msg.d).catch(() => null);
-      if (!p) return;
+      if (sock !== ws || !p) return;
       const peer: Peer = {
         id: msg.from,
         name: typeof p.name === 'string' ? p.name.slice(0, 40) : '…',
